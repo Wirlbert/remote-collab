@@ -1,83 +1,81 @@
 VERDICT: PASS
 
-# 審查結論：add-session-and-screen-share（第 2 輪）
+# 審查結論：add-session-and-screen-share（第 3 輪）
 
 - 審查者：Claude Code
-- 審查對象：`change/add-session-and-screen-share`，本輪新增 `97d5c5b`（8.1）、`aab94d0`（8.2）、`1427433`（8.3），比對基準 `7d3ffd5`。Codex 摘要見 `.agent-logs/add-session-and-screen-share/codex-round1.md`
-- 依據：`specs/session-pairing/spec.md`、`specs/screen-streaming/spec.md`、`design.md`（D1–D7）、`tasks.md`
-- 第 1 輪逐條 requirement 對照表仍然有效。本輪只修改第 8 組牽涉的檔案，未影響其他 scenario 的實作與測試。
+- 審查對象：`change/add-session-and-screen-share`，比對基準 `93e1211`（上一輪 PASS）。本輪範圍：
+  - `e79f092` 記錄單機實機驗證結果，勾選 4.2、4.4、4.6
+  - `3d2a64f` 新增任務 8.4
+  - `c34736a` 8.4 實作（Codex 摘要見 `.agent-logs/add-session-and-screen-share/codex-round1.md`）
+- 依據：`specs/session-pairing/spec.md`、`specs/screen-streaming/spec.md`、`design.md`、`tasks.md`
+- 第 1、2 輪的逐條 requirement 對照仍然有效。本輪程式只改了 `apps/desktop/src/app.ts`、`apps/desktop/src/guest.test.ts`、`crates/core/src/session.rs`（只加測試），沒有影響其他 scenario 的實作。
 
 ## 摘要
 
 | 面向 | 結果 |
 |---|---|
-| 完整性 | 29 項任務中 20 項完成，第 8 組 3 項全部勾選；其餘 9 項為「待手動驗證」，已依規則 5 標註且未勾選 |
-| 正確性 | 第 1 輪 WARNING 1–3 都已修正，每項都有測試涵蓋 tasks.md 指定的驗證內容 |
-| 一致性 | D3 新增 `join.cancelled` 訊息與取消規則，D4 新增 Approving／取消轉換與 `respond_consent` 比對請求 ID。內容與實作一致，commit 訊息有說明 |
+| 完整性 | 30 項任務中 24 項完成。4.2、4.4、4.6 已有實機紀錄可佐證；8.4 已完成。其餘 6 項待手動驗證，依規則 5 標註並保留未勾選 |
+| 正確性 | 8.4 的根因判斷正確，修法能消除競態，tasks.md 指定的兩項測試都有 |
+| 一致性 | 符合 session-pairing「會話狀態可見」（MUST 顯示正確原因）與「任一方可隨時中斷／Guest 中斷」的要求；不需要修改 design |
 | 規則 3 | 一個任務一個 commit，訊息格式正確 |
 | 規則 6 | 未修改 `openspec/specs/`、`AGENTS.md`、`scripts/agent-loop.ps1` |
 | 規則 7 | 本輪沒有新增 `unsafe` 區塊 |
 
 阻擋問題：**無**。
 
-## 品質閘門（審查者本機重跑）
+## 品質閘門
 
-- `cargo fmt --all -- --check`：通過
-- `cargo clippy --workspace --all-targets -- -D warnings`：通過
-- `cargo test --workspace`：通過，共 30 項（第 1 輪 24 項，本輪多 6 項）
-- `pnpm -C apps/desktop lint` / `test`：審查環境沒有執行權限，**未重跑**。Codex 回報 lint 通過、Vitest 8 項全過。我已閱讀新增的 `app.test.ts`「a cancelled request closes the prompt and stops its countdown」，內容符合 8.1 的驗證要求。
+- 審查環境沒有執行 `cargo` 和 `pnpm` 的權限，因此**沒有在本機重跑**，改以 agent-loop 的 `.agent-logs/add-session-and-screen-share/gates.log` 為準。
+  - 這份紀錄確實屬於本輪：裡面有新增的 `session::tests::local_leave_keeps_user_left_after_late_peer_events_for_both_roles ... ok`。
+  - `cargo test --workspace`：全部通過，各 test binary 加總 31 項，與 Codex 回報一致。
+  - clippy 的編譯段落沒有錯誤或警告；fmt 沒有輸出。
+- 前端：gates.log 沒有 `pnpm lint` 和 `pnpm test` 的輸出。Codex 回報 ESLint 通過、Vitest 9 項全過。我已逐行讀過新增的 Vitest 測試，內容符合 8.4 的要求（見下文）。
 
-## 第 8 組任務對照
+## 8.4 Guest 主動中斷的原因文字
 
-### 8.1 Guest 等待同意期間斷線（第 1 輪 WARNING 1）
+### 根因
+
+- `crates/core/src/session.rs:139`：狀態進入 `Idle` 或 `Ended` 後會忽略所有事件，所以原因一旦寫入就不會被改掉。Guest 會顯示 `PeerLeft`，表示遠端事件比本機的 `Leave` 先進了事件佇列。
+- 舊版 `app.ts` 的中斷按鈕會先執行 `viewer.close()`，透過 DataChannel 送出 `bye` 並關閉 PeerConnection，然後才 `invoke("leave")`。Host 收到 `bye` 後以 `PeerLeft` 結束，信令伺服器接著把 `peer.left` 送給 Guest。在同機環境下，這條路徑可能比 Guest 自己的 Tauri IPC `leave` 更早抵達，結果 Guest 以 `PeerLeft` 結束。
+- 我搜尋了全 repo，`EndReason::PeerLeft` 只會由狀態機產生（`session.rs:141`、`:309-315`），沒有其他路徑繞過狀態機。這支持上述根因判斷。
+
+### 修法與驗證
 
 | 要求 | 實作 | 測試 |
 |---|---|---|
-| `disconnect` 移除 `guest == id` 的請求並通知 Host | `services/signaling/src/lib.rs:274-283` 用 `extract_if` 取出請求，並送 `join.cancelled` | `ws.rs guest_disconnect_cancels_consent_without_counting_a_failure` |
-| 不計失敗次數，其他 Guest 可立即加入 | 取消路徑沒有呼叫 `failed_attempt` | 同上：連續 5 次取消後，下一位 Guest 仍成功配對（若計數，第 5 次就會鎖碼） |
-| `decide` 先確認 Guest 在線，再消耗配對碼 | `lib.rs:228-230` 在 `codes.remove` 之前檢查 `peers`；決定與取消在線路上交錯時忽略（`lib.rs:215-220`） | 同上：取消後送出 `accept:true`，不消耗配對碼，Host 也不會被結束 |
-| core 協定與狀態機 | `protocol.rs` 新增 `Cancelled`；`session.rs:176-198` 在 `AwaitingConsent`／`Approving` 收到相符 ID 時回到 `WaitingForGuest`；`Consent(Uuid, bool)` 忽略過期 ID | `protocol` 往返測試；`session::tests::cancellation_only_clears_the_matching_request` |
-| 前端關閉對話框、停止倒數、回應帶請求 ID | `app.ts:125-135`；`main.rs:87-96` 解析 `request_id` | `app.test.ts`（對話框關閉、計時器歸零、只送出新 ID） |
+| 本機發起的離開一律以 `UserLeft` 結束 | `app.ts:117-118`：中斷按鈕只送 `leave`。等 `update()` 收到 `Ended` 後，才由 `app.ts:172` 的 `viewer.close()` 送出 `bye` 並關閉連線。這樣 Host 一定是在 Guest 狀態機進入 `Ended(UserLeft)` 之後才收到 `bye` 或 `peer.left` | `guest.test.ts`「Guest waits for UserLeft before sending bye and closing the connection」：按下中斷後 `bye` 和 `pc.close` 都還沒發生；收到 `Ended/UserLeft` 後顯示「您已中斷連線」，`bye` 只送一次，PeerConnection 已關閉，計時器已清空 |
+| 之後的遠端事件不覆寫原因（Host／Guest 兩種角色） | `session.rs:139` 原本就有這個行為 | `session.rs` 新增 `local_leave_keeps_user_left_after_late_peer_events_for_both_roles`：兩種角色在 `Leave` 之後，收到 `Bye`、`peer.left(Left)`、`peer.left(Disconnected)` 都維持原狀態，也不產生任何 effect |
+| Guest 中斷時 Host 仍顯示「對方已中斷連線」（spec scenario「Guest 中斷」） | Guest 的 `Leave` effect 會送 `session.leave`，伺服器再送 `peer.left` 給 Host；稍後 Guest 送出的 `bye` 也能讓 Host 結束。兩條路徑任一條都夠 | 既有的 `signaling tests/clients.rs` 和 `session` 測試涵蓋；原測試改為驗證 `Ended/PeerLeft` 時仍會關閉連線 |
+| 關閉視窗 | `main.rs:232` 在視窗關閉時送 `Leave`，`pagehide` 仍會執行 `viewer.close()`，行為不變 | — |
 
-競態檢查：Host 送出允許時 Guest 剛好斷線，伺服器處理順序只有兩種。(a) 先處理斷線：伺服器送出 `join.cancelled`，Host 從 `Approving` 回到等待，晚到的決定被忽略。(b) 先處理決定：會話建立，接著由 `peer.left` 結束。兩種順序都不會卡住。
+## 4.2、4.4、4.6 勾選
 
-### 8.2 每 IP 限流只計入無效碼（第 1 輪 WARNING 2）
-
-- 實作：`lib.rs:174-188`。計次移到 `codes.get` 找不到配對碼的分支，被限流時回傳 `invalid_code`，`message` 為 `"rate_limited"`。README 已同步說明。
-- 測試：`ws.rs invalid_code_per_ip_rolling_window` 驗證第 11 次無效碼被限流、有效碼仍能加入、60 秒視窗滑動後恢復。`eleven_valid_joins_from_one_ip_do_not_use_invalid_code_quota` 驗證同一 IP 連續 11 次以有效碼加入都不受限流。兩者都符合 tasks.md 的驗證描述。
-
-### 8.3 解析度改變時重建硬體 MFT（第 1 輪 WARNING 3）
-
-- 實作：`crates/capture/src/platform/hardware.rs:263-342`。`AdaptiveEncoder` 改成由工廠建立 `HardwareSession`。`Pixels::Nv12` 會帶上 `source_size`，因此即使兩種桌面解析度縮放到相同的 1080p 輸出也偵測得到。來源或輸出尺寸改變時，先釋放舊的 MFT 再重建，並強制送出 IDR。重建失敗時，同一幀改由 OpenH264 編碼。強制軟體編碼模式不會開啟硬體編碼器。
-- 測試：`adaptive_encoder_rebuilds_once_per_resolution_change`、`adaptive_encoder_uses_software_for_the_same_frame_if_rebuild_fails`、`forced_software_never_opens_hardware_on_resize`（mock 編碼器），符合 tasks.md 要求。
-- 實機部分已依任務要求併入 4.3 的待手動驗證說明。
+`docs/manual-test/session-and-screen-share.md` 的「單機實測紀錄（2026-12-20）」逐項記錄了 tasks.md 的驗證條件：WGC 61 FPS、有游標、沒有黃框；`--scale` 輸出 1920×1080，四角完整、色彩正確；`encode` 硬體與強制軟體兩種模式都能被 ffprobe 正確解析。紀錄完整，勾選合理。4.3 因為還沒測切換解析度，正確地保留未勾選。
 
 ## 建議修正（NIT，不阻擋）
 
-1. **後端仍送出已無人監聽的 `session://consent-request` 事件**：`apps/desktop/src-tauri/src/main.rs:161-162`（測試在 `main.rs:290`）
-   - 原因：前端 `main.ts` 已移除這個事件的監聽，改從 `session://state` 的 `AwaitingConsent.request_id` 開啟對話框。現在的後端事件是死碼，以後容易讓人誤會有兩條同意流程。
-   - 建議：下次修改這個檔案時，一併移除這個 emit 和對應的斷言。
-
-2. **前端閘門仍未由審查者重跑**：與第 1 輪相同，請在 agent-loop 的品質閘門輸出中附上 `pnpm -C apps/desktop lint && pnpm -C apps/desktop test` 的結果。
+1. **`leave` 指令失敗時，Guest 的連線不會在本機關閉**：`apps/desktop/src/app.ts:118`
+   - 原因：改版後只有收到 `Ended` 時才會執行 `viewer.close()`。如果 `invoke("leave")` 回傳錯誤（例如會話通道已關閉），PeerConnection 和心跳會一直留著，使用者只能再按一次或關閉視窗。
+   - 建議：讓 `send` 在失敗時回傳失敗旗標。`leave` 失敗時退回舊行為，直接呼叫 `viewer.close()`。
+2. **後端仍送出沒有人監聽的 `session://consent-request` 事件**：`apps/desktop/src-tauri/src/main.rs:162`（測試在 `main.rs:290`）。上一輪已提出，目前還沒處理，下次修改 `main.rs` 時一併移除。
+3. **gates.log 沒有前端閘門的輸出**：請讓 agent-loop 把 `pnpm -C apps/desktop lint && pnpm -C apps/desktop test` 的結果也寫進 gates.log，審查者才能直接核對。
+4. **實機紀錄需要更新**：`docs/manual-test/session-and-screen-share.md` 7.1 表格的「Guest 按中斷」仍記為問題。8.4 修正後，請在 7.1 手動驗證時重測這一項，並更新紀錄。
 
 ## 待手動驗證
 
-以下任務的程式與可自動化部分已完成，依規則 5 保留未勾選，**不列入本次 FAIL 判定**。全部確認後才能 archive。
+以下任務的程式與可自動化的部分都已完成，依規則 5 保留未勾選，**不列入本次 FAIL 判定**。全部確認後才能 archive。
 
 | 任務 | 待驗證內容 |
 |---|---|
-| 4.2 | WGC 擷取：游標、Win11 無黃框、`grab --source wgc` 輸出 PNG、平均 FPS ≥ 30 |
-| 4.3 | DXGI 退路：`--source dxgi` 輸出 PNG、游標疊加、切換解析度後持續擷取；**另外**在硬體編碼串流中切換解析度，確認 Host 仍顯示「硬體編碼」，Guest 畫面持續更新（8.3 的實機部分） |
-| 4.4 | `grab --scale`：高解析度等比縮小、NV12 色彩正確、四角完整 |
-| 4.6 | 硬體 MFT：`encode` 範例印出 `EncoderKind`、`ffprobe` 可解析；加 `--force-software-encoder` 複測 |
-| 6.3 | Guest 視窗縮放時畫面置中、等比、有黑邊；點擊與打字不影響 Host |
-| 6.4 | 設定頁修改三個欄位後重啟仍保留；STUN 清空時可區網直連 |
-| 7.1 | 同機雙開完整流程（配對、允許、3 秒內首幀、雙向中斷、舊碼失效），結果寫入 `docs/manual-test/session-and-screen-share.md` |
-| 7.2 | 雙機離線區網：延遲中位數 ≤ 150 ms、FPS ≥ 30、5% 丟包持續 3 秒後 2 秒內恢復 |
-| 7.3 | 跨 NAT 10 秒內連線、拒絕、30 秒逾時、斷網 10 秒、強制軟體編碼與「軟體編碼」標示 |
+| 4.3 | 用 `--source dxgi` 擷取，切換解析度後 PNG、游標和畫面更新都正常；另外在硬體編碼串流中切換解析度，確認 Host 仍顯示「硬體編碼」，Guest 畫面持續更新（8.3 的實機部分） |
+| 6.3 | 縮放 Guest 視窗時畫面置中、等比、有黑邊；在 Guest 點擊和打字不影響 Host |
+| 6.4 | 設定頁修改三個欄位後重啟仍保留；STUN 留空時可以在區網直連 |
+| 7.1 | 同機雙開的完整流程。已部分實測，**尚缺**：8.4 修正後重測 Guest 按中斷顯示「您已中斷連線」、視窗縮放、唯讀、設定重啟 |
+| 7.2 | 雙機離線區網：延遲中位數 ≤ 150 ms、FPS ≥ 30；5% 丟包持續 3 秒後，2 秒內恢復 |
+| 7.3 | 跨 NAT 連線成功；拒絕、30 秒逾時、斷網 10 秒；強制軟體編碼時畫面正常並標示「軟體編碼」 |
 
 ## 下一步
 
-1. 使用者依 `docs/manual-test/session-and-screen-share.md` 完成上表的手動驗證並填寫結果，再勾選對應任務。
-2. NIT 1 可在下次修改 `main.rs` 時順手處理，不需要為它另開一輪。
+1. 使用者依 `docs/manual-test/session-and-screen-share.md` 完成上表的手動驗證並填寫結果，再勾選對應任務。7.1 請優先重測 Guest 中斷。
+2. NIT 1、2 可在下次修改相關檔案時順手處理，不需要為它們另開一輪。
 3. 手動驗證全部完成後，執行 `/openspec-archive-change add-session-and-screen-share`。
