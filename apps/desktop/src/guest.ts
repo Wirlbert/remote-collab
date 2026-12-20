@@ -1,4 +1,5 @@
-import { capturePointer } from "./pointer"
+import { blockedReporter, captureKeyboard } from "./keyboard"
+import { capturePointer, type SendInput } from "./pointer"
 import type { Command } from "./app"
 
 type Offer = { kind: "offer"; sdp: string }
@@ -11,6 +12,25 @@ export class Viewer {
   private queued: Candidate[] = []
   private heartbeat?: number
   private servers: string[] = []
+
+  private tip?: HTMLElement
+  private tipTimer?: number
+  private reportBlocked = blockedReporter(message => this.show(message))
+  private show(message: string) {
+    this.clearTip()
+    const tip = document.createElement("div")
+    tip.className = "remote-tip"
+    tip.setAttribute("role", "status")
+    tip.textContent = message
+    this.video.after(tip)
+    this.tip = tip
+    this.tipTimer = window.setTimeout(() => this.clearTip(), 3000)
+  }
+  private clearTip() {
+    window.clearTimeout(this.tipTimer)
+    this.tip?.remove()
+    this.tip = undefined
+  }
 
   private input?: RTCDataChannel
   private allowed = false
@@ -26,10 +46,13 @@ export class Viewer {
       if (this.capture) return
       this.capture = new AbortController()
       const { signal } = this.capture
-      capturePointer(this.video, message => {
+      const send: SendInput = message => {
         if (!signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
-      }, signal)
+      }
+      capturePointer(this.video, send, signal)
+      captureKeyboard(this.video, send, message => this.show(message), signal)
     } else {
+      this.clearTip()
       this.capture?.abort()
       this.capture = undefined
     }
@@ -39,6 +62,7 @@ export class Viewer {
 
   start(servers: string[]) {
     this.close()
+    this.reportBlocked = blockedReporter(message => this.show(message))
     this.servers = servers
   }
 
@@ -99,6 +123,7 @@ export class Viewer {
         let notice
         try { notice = JSON.parse(e.data) } catch { return }
         if (notice?.t === "bye") ended()
+        if (notice?.t === "input.blocked" && this.controlling) this.reportBlocked(notice.reason)
         if (notice?.t === "control" && typeof notice.enabled === "boolean") {
           this.allowed = notice.enabled
           this.syncInput()
