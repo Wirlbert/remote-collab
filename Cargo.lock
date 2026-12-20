@@ -4447,6 +4447,7 @@ dependencies = [
  "capture",
  "core",
  "tokio",
+ "uuid",
  "webrtc",
 ]
 

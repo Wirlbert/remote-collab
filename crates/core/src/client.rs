@@ -170,3 +170,39 @@ mod tests {
         );
     }
 }
+
+#[tokio::test]
+async fn ice_deadline_without_candidates() {
+    use tokio::{net::TcpListener, sync::mpsc::unbounded_channel};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    let (_tx, rx) = unbounded_channel();
+    let (out, mut notices) = unbounded_channel();
+    tokio::spawn(async move {
+        run(&url, Event::Join("123456".into(), "B".into()), rx, out).await;
+    });
+    let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0)
+        .await
+        .unwrap();
+    ws.next().await.unwrap().unwrap();
+    for msg in [
+        Message::Pending,
+        Message::Accepted {
+            session_id: uuid::Uuid::nil(),
+            host_name: "A".into(),
+        },
+    ] {
+        ws.send(Wire::text(msg.encode())).await.unwrap();
+    }
+    while !matches!(notices.recv().await.unwrap(), Notice::Connect(_)) {}
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(19)).await;
+    assert!(notices.try_recv().is_err());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert_eq!(
+        notices.recv().await,
+        Some(Notice::State(State::Ended {
+            reason: session::EndReason::IceFailed
+        }))
+    );
+}

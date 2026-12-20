@@ -9,3 +9,6 @@ collab-core.workspace = true
 tokio.workspace = true
 webrtc = "0.14"
 capture.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

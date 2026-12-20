@@ -63,6 +63,7 @@ impl Host {
             });
         }
         let pc = Arc::new(api.new_peer_connection(config).await?);
+        let lifecycle = events.clone();
         pc.on_ice_candidate(Box::new(move |candidate| {
             if let Some(c) = candidate.and_then(|c| c.to_json().ok()) {
                 let _ = events.send(Event::Local(Payload::Candidate {
@@ -89,6 +90,7 @@ impl Host {
             .await?;
         let sender = transceiver.sender().await;
         let control = pc.create_data_channel("control", None).await?;
+        control::install(&pc, &control, lifecycle);
         Ok(Self {
             pc,
             track,
@@ -163,3 +165,4 @@ async fn h264_sendonly_offer() -> Result<()> {
 }
 mod stream;
 pub use stream::{Pipeline, StreamNotice};
+mod control;

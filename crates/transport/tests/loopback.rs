@@ -127,3 +127,60 @@ async fn video_and_pli() -> Result<()> {
     guest.close().await?;
     Ok(())
 }
+
+use collab_core::session::{EndReason, Peer, State, step};
+
+#[tokio::test]
+async fn control_heartbeat_and_close() -> Result<()> {
+    let (tx, mut events) = unbounded_channel();
+    let host = Host::new(vec![], tx).await?;
+    let guest = receiver().await?;
+    let (tx, mut messages) = unbounded_channel();
+    guest.on_data_channel(Box::new(move |dc| {
+        let messages = tx.clone();
+        Box::pin(async move {
+            assert_eq!(dc.label(), "control");
+            dc.on_message(Box::new(move |msg| {
+                let _ = messages.send(msg.data);
+                Box::pin(async {})
+            }));
+        })
+    }));
+    pair(&host, &guest).await?;
+    assert_eq!(
+        timeout(Duration::from_secs(4), messages.recv())
+            .await?
+            .unwrap()
+            .as_ref(),
+        br#"{"t":"ping"}"#
+    );
+    let mut state = State::Connecting {
+        peer: Peer {
+            session_id: uuid::Uuid::nil(),
+            name: "B".into(),
+            host: true,
+        },
+    };
+    while let Ok(event) = events.try_recv() {
+        state = step(state, event).0;
+    }
+    assert!(matches!(state, State::Connected { .. }));
+    timeout(Duration::from_secs(2), async {
+        guest.close().await.unwrap();
+        while let Some(e) = events.recv().await {
+            state = step(state.clone(), e).0;
+            if matches!(state, State::Ended { .. }) {
+                break;
+            }
+        }
+    })
+    .await?;
+    assert_eq!(
+        state,
+        State::Ended {
+            reason: EndReason::PeerLeft
+        }
+    );
+    host.close().await;
+    Ok(())
+}
