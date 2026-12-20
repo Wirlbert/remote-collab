@@ -28,4 +28,4 @@
 - [x] 5.1 新增 `docs/manual-test/guest-input.md`（5.2–5.4 的步驟與結果表）並更新 `docs/testing-guide.md`（如何開啟/收回控制、已知限制：UWP、高權限視窗、移動視窗、快捷鍵、被遮住的視窗）；驗證：文件包含每個 `guest-input` 規格情境對應的手動步驟
 - [ ] 5.2 [手動驗證] 單機雙開：Guest 在 Host 主螢幕上操作記事本（點擊、拖曳選取、滾輪、注音輸入「你好」、Backspace、Ctrl+C/V、關閉按鈕）；同時 Host 在另一個視窗打字，確認雙方文字互不干擾、Host 游標與前景不變；拖曳標題列被擋並提示；點擊 RemoteCollab 視窗被擋並提示；Host 最小化後按 `Ctrl+Alt+F12` 收回（待手動驗證：依 docs/manual-test/guest-input.md §5.2 雙開配對，測試記事本、注音、拖曳、拒絕提示與最小化快捷鍵，於互動桌面比對實體游標及前景）
 - [ ] 5.3 [手動驗證] 相容性：以系統管理員執行的命令提示字元（顯示 elevated 提示）、「設定」App（顯示 uwp 提示）、檔案總管、Edge/Chrome、VS Code 各試點擊與打字，結果記錄在 `docs/manual-test/guest-input.md`，必要時調整 design D5 的 UWP 名單（待手動驗證：依 docs/manual-test/guest-input.md §5.3 逐一測試系統管理員視窗、設定、檔案總管、瀏覽器及 VS Code，記錄版本、提示與輸入結果）
-- [ ] 5.4 [手動驗證] 雙機經公開信令：另一台電腦的 Guest 取得控制、操作 Host 的記事本與檔案總管，Host 隨時收回；記錄體感延遲
+- [ ] 5.4 [手動驗證] 雙機經公開信令：另一台電腦的 Guest 取得控制、操作 Host 的記事本與檔案總管，Host 隨時收回；記錄體感延遲（待手動驗證：依 docs/manual-test/guest-input.md §5.4 以兩台電腦配對，驗證同時輸入、焦點隔離、檔案總管與三種收回方式，記錄通知時間及體感延遲）
