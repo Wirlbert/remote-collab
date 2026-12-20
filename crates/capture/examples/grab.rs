@@ -1,7 +1,7 @@
 use anyhow::{Result, bail, ensure};
 use capture::{
     FrameSource, Pixels,
-    platform::{Device, Wgc},
+    platform::{Device, Duplication, Wgc, primary},
 };
 use std::{
     env,
@@ -18,8 +18,10 @@ fn arg(key: &str, default: &str) -> String {
 }
 fn main() -> Result<()> {
     let gpu = Device::new()?;
-    let mut source: Box<dyn FrameSource> = match arg("--source", "wgc").as_str() {
+    let mut source: Box<dyn FrameSource> = match arg("--source", "auto").as_str() {
         "wgc" => Box::new(Wgc::new(gpu.clone())?),
+        "dxgi" => Box::new(Duplication::new(gpu.clone())?),
+        "auto" => primary(gpu.clone())?,
         _ => bail!("unknown source"),
     };
     let count: u32 = arg("--frames", "60").parse()?;

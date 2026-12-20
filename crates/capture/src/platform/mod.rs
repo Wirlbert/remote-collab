@@ -130,3 +130,16 @@ impl Device {
         }
     }
 }
+
+mod duplication;
+pub use duplication::Duplication;
+
+pub fn primary(gpu: Device) -> Result<Box<dyn crate::FrameSource>> {
+    match Wgc::new(gpu.clone()) {
+        Ok(source) => Ok(Box::new(source)),
+        Err(e) => {
+            eprintln!("WGC unavailable ({e}), trying Desktop Duplication");
+            Ok(Box::new(Duplication::new(gpu)?))
+        }
+    }
+}
