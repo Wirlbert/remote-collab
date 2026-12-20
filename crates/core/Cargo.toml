@@ -1,0 +1,9 @@
+[package]
+name = "core"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "collab_core"
+
+[dependencies]

@@ -1,0 +1,6 @@
+[package]
+name = "signaling"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
