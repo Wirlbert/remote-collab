@@ -1,0 +1,19 @@
+{
+  "productName": "RemoteCollab",
+  "version": "0.1.0",
+  "identifier": "com.remotecollab.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "遠端協作", "width": 960, "height": 640, "minWidth": 420, "minHeight": 460 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; media-src 'self' blob:",
+      "capabilities": [{ "identifier": "main-window", "windows": ["main"], "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"] }]
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
