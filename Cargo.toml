@@ -25,3 +25,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [profile.dev]
 debug = 0
+
+[workspace.dependencies.tokio-tungstenite]
+version = "0.28"
+features = ["rustls-tls-webpki-roots"]
