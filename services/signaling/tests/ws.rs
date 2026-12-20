@@ -230,3 +230,93 @@ async fn reject_and_timeouts() {
         );
     }
 }
+
+#[tokio::test]
+async fn code_locked_after_five_failed_joins() {
+    let (url, _) = server().await;
+    let mut host = open(&url).await;
+    let mut guest = open(&url).await;
+    let code = register(&mut host).await;
+    for _ in 0..5 {
+        let request_id = request(&mut host, &mut guest, &code).await;
+        send(
+            &mut host,
+            M::Decision {
+                request_id,
+                accept: false,
+            },
+        )
+        .await;
+        assert_eq!(
+            recv(&mut guest).await,
+            M::Rejected {
+                reason: Rejection::Rejected
+            }
+        );
+    }
+    assert!(matches!(
+        recv(&mut host).await,
+        M::Error {
+            code: ErrorCode::CodeLocked,
+            ..
+        }
+    ));
+    send(
+        &mut guest,
+        M::Join {
+            code,
+            device_name: "B".into(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        recv(&mut guest).await,
+        M::Error {
+            code: ErrorCode::InvalidCode,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn invalid_code_per_ip_rolling_window() {
+    let (url, clock) = server().await;
+    let mut host = open(&url).await;
+    let code = register(&mut host).await;
+    let mut guest = open(&url).await;
+    for _ in 0..10 {
+        send(
+            &mut guest,
+            M::Join {
+                code: "invalid".into(),
+                device_name: "B".into(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut guest).await,
+            M::Error {
+                code: ErrorCode::InvalidCode,
+                ..
+            }
+        ));
+    }
+    let mut next = open(&url).await;
+    send(
+        &mut next,
+        M::Join {
+            code: code.clone(),
+            device_name: "C".into(),
+        },
+    )
+    .await;
+    assert!(matches!(
+        recv(&mut next).await,
+        M::Error {
+            code: ErrorCode::InvalidCode,
+            ..
+        }
+    ));
+    clock.fetch_add(60_000, Ordering::SeqCst);
+    request(&mut host, &mut next, &code).await;
+}

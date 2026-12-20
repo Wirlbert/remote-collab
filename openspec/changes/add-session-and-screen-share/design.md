@@ -66,7 +66,7 @@ WebSocket + JSON，每則訊息都有 `v`（協定版本，目前 `1`）與 `typ
 
 伺服器規則：
 - 配對碼 6 位數字，用 `rand` 的 CSPRNG 產生，避免與現存碼碰撞；10 分鐘過期；配對成功即作廢。
-- 每個配對碼累計 5 次錯誤 `guest.join`（以 Host 為單位記數，因錯誤碼無法對應到 Host 時，以「來源 IP 每分鐘 10 次」限流）→ 作廢並送 Host `error{code:"code_locked"}`。
+- 每個配對碼累計 5 次錯誤 `guest.join`（已知碼遭拒、請求逾時或已有請求時重複加入均按該 Host 計數，錯誤碼無法對應到 Host 時，以「來源 IP 每分鐘 10 次」限流）→ 作廢並送 Host `error{code:"code_locked"}`。
 - 同意逾時由 Host 客戶端計 30 秒後送 `accept:false`；伺服器另設 35 秒保底逾時，送 Guest `join.rejected{reason:"timeout"}`。
 - 伺服器只轉送 `signal`，不解讀 SDP；媒體永不經過伺服器。
 

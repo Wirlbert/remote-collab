@@ -1,7 +1,7 @@
 use axum::{
     Router,
     extract::{
-        State, WebSocketUpgrade,
+        ConnectInfo, State, WebSocketUpgrade,
         ws::{Message as Wire, WebSocket},
     },
     response::Response,
@@ -10,7 +10,8 @@ use axum::{
 use collab_core::protocol::{Departure, ErrorCode, Message, Rejection};
 use rand::Rng;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -30,6 +31,7 @@ struct Request {
 }
 
 struct Registration {
+    failures: u8,
     name: String,
     host: Id,
     expires_at: i64,
@@ -37,6 +39,7 @@ struct Registration {
 
 #[derive(Default)]
 struct Lobby {
+    attempts: HashMap<IpAddr, VecDeque<i64>>,
     requests: HashMap<Id, Request>,
     sessions: HashMap<Id, (Id, Id)>,
     peers: HashMap<Id, mpsc::Sender<Message>>,
@@ -54,7 +57,25 @@ impl Lobby {
         self.send(id, error(code));
     }
 
+    fn failed_attempt(&mut self, code: &str) {
+        if let Some(reg) = self.codes.get_mut(code) {
+            reg.failures += 1;
+            if reg.failures >= 5 {
+                let host = reg.host;
+                self.codes.remove(code);
+                self.error(host, ErrorCode::CodeLocked);
+                self.cancel_requests(host);
+            }
+        }
+    }
+
     fn expire(&mut self, now: i64) {
+        self.attempts.retain(|_, times| {
+            while times.front().is_some_and(|t| now - t >= 60_000) {
+                times.pop_front();
+            }
+            !times.is_empty()
+        });
         let expired: Vec<_> = self
             .codes
             .extract_if(|_, r| r.expires_at <= now)
@@ -70,6 +91,7 @@ impl Lobby {
             .map(|(_, r)| r)
             .collect();
         for r in timeouts {
+            self.failed_attempt(&r.code);
             self.send(
                 r.guest,
                 Message::Rejected {
@@ -94,6 +116,7 @@ impl Lobby {
         self.codes.insert(
             code.clone(),
             Registration {
+                failures: 0,
                 host: id,
                 name,
                 expires_at,
@@ -102,8 +125,15 @@ impl Lobby {
         self.send(id, Message::Registered { code, expires_at });
     }
 
-    fn receive(&mut self, id: Id, msg: Message, now: i64) {
+    fn receive(&mut self, id: Id, msg: Message, now: i64, ip: IpAddr) {
         self.expire(now);
+        if matches!(msg, Message::Join { .. }) {
+            let times = self.attempts.entry(ip).or_default();
+            if times.len() >= 10 {
+                return self.error(id, ErrorCode::InvalidCode);
+            }
+            times.push_back(now);
+        }
         match msg {
             Message::Register { device_name } if !self.busy(id) => {
                 self.register(id, device_name, now)
@@ -154,6 +184,7 @@ impl Lobby {
         };
         let host = reg.host;
         if self.requests.values().any(|r| r.host == host) {
+            self.failed_attempt(&code);
             return self.error(guest, ErrorCode::InvalidCode);
         }
         let request_id = Id::new_v4();
@@ -188,6 +219,7 @@ impl Lobby {
             guest, code, sent, ..
         } = self.requests.remove(&request_id).unwrap();
         if !accept {
+            self.failed_attempt(&code);
             let reason = if now - sent >= 30_000 {
                 Rejection::Timeout
             } else {
@@ -247,12 +279,16 @@ fn error(code: ErrorCode) -> Message {
     }
 }
 
-async fn upgrade(ws: WebSocketUpgrade, State((lobby, clock)): State<(Shared, Clock)>) -> Response {
+async fn upgrade(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ws: WebSocketUpgrade,
+    State((lobby, clock)): State<(Shared, Clock)>,
+) -> Response {
     ws.max_message_size(256 * 1024)
-        .on_upgrade(move |socket| connection(socket, lobby, clock))
+        .on_upgrade(move |socket| connection(socket, lobby, clock, addr.ip().to_canonical()))
 }
 
-async fn connection(mut socket: WebSocket, lobby: Shared, clock: Clock) {
+async fn connection(mut socket: WebSocket, lobby: Shared, clock: Clock, ip: IpAddr) {
     let id = Uuid::new_v4();
     let (tx, mut rx) = mpsc::channel(128);
     lobby.lock().unwrap().peers.insert(id, tx);
@@ -260,7 +296,7 @@ async fn connection(mut socket: WebSocket, lobby: Shared, clock: Clock) {
         tokio::select! {
             packet=socket.recv()=>match packet {
                 Some(Ok(Wire::Text(s)))=>match Message::decode(&s) {
-                    Ok(msg)=>lobby.lock().unwrap().receive(id,msg,clock()),
+                    Ok(msg)=>lobby.lock().unwrap().receive(id,msg,clock(),ip),
                     Err(code)=>{
                         let _=socket.send(Wire::Text(error(code).encode().into())).await;
                         if code==ErrorCode::UnsupportedVersion {
@@ -301,7 +337,10 @@ pub async fn serve_with_clock(
         .route("/ws", get(upgrade))
         .with_state((lobby.clone(), clock.clone()));
     let mut tick = time::interval(Duration::from_millis(100));
-    let server = std::future::IntoFuture::into_future(axum::serve(listener, app));
+    let server = std::future::IntoFuture::into_future(axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    ));
     tokio::pin!(server);
     loop {
         tokio::select! {
