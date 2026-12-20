@@ -41,3 +41,58 @@ impl Config {
         }
     }
 }
+
+impl Config {
+    pub fn save(&self, path: &Path) -> Result<()> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        anyhow::ensure!(!self.device_name.trim().is_empty(), "請輸入裝置名稱");
+        anyhow::ensure!(
+            self.signaling_url.starts_with("ws://") || self.signaling_url.starts_with("wss://"),
+            "請使用 ws:// 或 wss:// 位址"
+        );
+        self.signaling_url
+            .as_str()
+            .into_client_request()
+            .context("信令位址格式錯誤")?;
+        anyhow::ensure!(
+            self.stun_servers.iter().all(|s| s
+                .strip_prefix("stun:")
+                .is_some_and(|host| !host.is_empty() && !host.contains(char::is_whitespace))),
+            "STUN 位址須以 stun: 開頭"
+        );
+        let contents = toml::to_string_pretty(self)?;
+        let directory = path.parent().context("設定路徑錯誤")?;
+        fs::create_dir_all(directory)?;
+        let temp = directory.join(format!("{}.tmp", uuid::Uuid::new_v4()));
+        fs::write(&temp, contents)?;
+        if let Err(e) = fs::rename(&temp, path) {
+            let _ = fs::remove_file(&temp);
+            return Err(e.into());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn defaults_and_round_trip() -> Result<()> {
+    let dir = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let file = dir.join("config.toml");
+    let original = Config::load(&file)?;
+    assert_eq!(original.signaling_url, "ws://127.0.0.1:8787/ws");
+    assert_eq!(original.stun_servers, ["stun:stun.l.google.com:19302"]);
+    assert!(!original.device_name.is_empty());
+    original.save(&file)?;
+    let mut offline = Config {
+        device_name: "測試電腦".into(),
+        stun_servers: vec![],
+        signaling_url: "ws://192.168.1.20:8787/ws".into(),
+    };
+    offline.save(&file)?;
+    assert_eq!(offline, Config::load(&file)?);
+    offline.signaling_url = "https://bad".into();
+    assert!(offline.save(&file).is_err());
+    assert_eq!(Config::load(&file)?.device_name, "測試電腦");
+    fs::remove_file(file)?;
+    fs::remove_dir(dir)?;
+    Ok(())
+}

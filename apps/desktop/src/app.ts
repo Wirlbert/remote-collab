@@ -1,3 +1,4 @@
+import { settingsPage } from "./settings"
 import { Viewer, type Signal } from "./guest"
 
 export type Session = {
@@ -47,7 +48,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       <span id="status" role="status"></span>
     </header>
     <section class="workspace">
-      <nav><button class="selected" id="share">分享畫面</button><button id="watch">觀看畫面</button></nav>
+      <nav><button class="selected" id="share">分享畫面</button><button id="watch">觀看畫面</button><button id="settings">設定</button></nav>
       <article id="host">
         <div class="display" aria-hidden="true">
           <svg width="112" height="88" viewBox="0 0 112 88" fill="none">
@@ -77,7 +78,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       </article>
       <p id="error" role="alert"></p>
     </section>
-    <dialog aria-labelledby="prompt">
+    <dialog id="consent" aria-labelledby="prompt">
       <h2 id="prompt">允許對方觀看畫面？</h2>
       <p><b id="guest-name"></b> 想觀看您的主螢幕。請先確認對方身分。</p>
       <p id="remaining"></p>
@@ -93,6 +94,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     el("error").textContent = ""
     try { return await invoke(name, args) } catch (e) { error(e) }
   }
+  const settings = settingsPage(root, invoke, error)
   let watching = false
   const video = root.querySelector("video")!
   const viewer = new Viewer(video, send)
@@ -153,6 +155,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     const sharing = state.status === "Connected"
     el("status").textContent = labels[state.status]
     el("status").classList.toggle("live", sharing)
+    settings.disabled = active
     el<HTMLButtonElement>("share").disabled = active
     el<HTMLButtonElement>("watch").disabled = active
     if (watching) {

@@ -1,0 +1,48 @@
+import type { Command } from "./app"
+
+type Config = { device_name: string; signaling_url: string; stun_servers: string[] }
+
+export function settingsPage(root: HTMLElement, invoke: Command, error: (e: unknown) => void) {
+  const button = root.querySelector<HTMLButtonElement>("#settings")!
+  const dialog = document.createElement("dialog")
+  dialog.setAttribute("aria-label", "連線設定")
+  dialog.innerHTML = `
+    <form id="settings-form">
+      <h2>連線設定</h2>
+      <label>裝置名稱<input name="device" required maxlength="80"></label>
+      <label>信令位址<input name="url" required placeholder="ws://127.0.0.1:8787/ws"></label>
+      <label>STUN 伺服器<textarea name="stun" rows="3" placeholder="每行一個位址"></textarea></label>
+      <small>離線區網請清空 STUN 清單，兩端使用相同的區網信令位址。</small>
+      <p role="alert"></p>
+      <div class="actions"><button type="button">取消</button><button class="primary">儲存</button></div>
+    </form>`
+  root.append(dialog)
+  const form = dialog.querySelector("form")!
+  const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement
+  const message = form.querySelector("p")!
+  button.onclick = async () => {
+    try {
+      const config = await invoke("read_config") as Config
+      if (button.disabled) return
+      field("device").value = config.device_name
+      field("url").value = config.signaling_url
+      field("stun").value = config.stun_servers.join("\n")
+      message.textContent = ""
+      dialog.showModal()
+    } catch (e) { error(e) }
+  }
+  form.querySelector("button")!.onclick = () => dialog.close()
+  form.onsubmit = async event => {
+    event.preventDefault()
+    const settings: Config = {
+      device_name: field("device").value.trim(),
+      signaling_url: field("url").value.trim(),
+      stun_servers: field("stun").value.split("\n").map(s => s.trim()).filter(Boolean),
+    }
+    try {
+      await invoke("save_config", { settings })
+      dialog.close()
+    } catch (e) { message.textContent = String(e) }
+  }
+  return button
+}

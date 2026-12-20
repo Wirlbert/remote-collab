@@ -39,7 +39,7 @@
 - [x] 6.1 Tauri 端膠水：commands（`start_sharing`、`stop_sharing`、`join(code)`、`respond_consent(accept)`、`leave`、Guest 的 `send_local_sdp` / `send_local_candidate`）與 events（`session://state`、`session://consent-request`、`webrtc://remote-sdp`、`webrtc://remote-candidate`）；驗證：`cargo test -p desktop` 以 mock 狀態機測試 command → event 對應
 - [x] 6.2 Host UI：開始/停止分享、配對碼顯示、同意對話框（Guest 名稱、30 秒倒數）、狀態與原因、「正在分享畫面」提示、編碼方式顯示；驗證：Vitest 元件測試覆蓋各狀態的畫面文字與倒數到 0 自動拒絕
 - [ ] 6.3 Guest UI：輸入配對碼、狀態與原因、以 `RTCPeerConnection`（recvonly、`jitterBufferTarget=0`）接收並在 `<video>` 等比顯示（黑邊置中）、中斷按鈕；遠端畫面不綁定任何輸入事件轉送；驗證：Vitest 測試 SDP/candidate 事件流與錯誤訊息顯示；CSS `object-fit: contain` 經視窗縮放目視確認 [手動驗證]（待手動驗證：連線後縮放 Guest 視窗，確認畫面置中、等比黑邊及點擊打字不影響 Host）
-- [ ] 6.4 設定檔讀寫（design D7）與設定頁（信令位址、STUN、裝置名稱）；驗證：`cargo test -p core config::` 測試預設值與讀回；修改設定後重啟仍保留 [手動驗證]
+- [ ] 6.4 設定檔讀寫（design D7）與設定頁（信令位址、STUN、裝置名稱）；驗證：`cargo test -p core config::` 測試預設值與讀回；修改設定後重啟仍保留 [手動驗證]（待手動驗證：修改三個欄位並重新啟動程式，確認設定保留，再驗證空白 STUN 能離線直連）
 
 ## 7. 端對端驗證
 

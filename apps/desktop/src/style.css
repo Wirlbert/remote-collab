@@ -43,3 +43,10 @@ dialog h2 { font-size: 22px }
 .playing #viewer-hint { margin: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .playing #leave { margin: 6px 16px 6px 0; padding: 5px 18px }
 video { grid-column: 1 / -1; grid-row: 2; background: black; width: 100%; height: calc(100dvh - 140px); object-fit: contain; object-position: center; pointer-events: none }
+
+#settings { margin-left: auto }
+#settings-form label { display: block; margin-top: 14px; font-weight: 600 }
+#settings-form input, #settings-form textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid #98b5b1; border-radius: 7px; margin-top: 4px; color: inherit; font-weight: normal }
+#settings-form small { color: #526662 }
+#settings-form [role=alert] { color: #a52531 }
+@media (max-width: 510px) { nav button { padding-inline: 9px } }

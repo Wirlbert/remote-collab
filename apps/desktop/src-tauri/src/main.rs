@@ -193,6 +193,18 @@ async fn bridge(
     }
 }
 
+#[tauri::command]
+fn read_config() -> CommandResult<Config> {
+    config()
+}
+
+#[tauri::command]
+fn save_config(settings: Config) -> CommandResult {
+    Config::path()
+        .and_then(|path| settings.save(&path))
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Session::default())
@@ -204,7 +216,9 @@ fn main() {
             leave,
             send_local_sdp,
             send_local_candidate,
-            report_ice
+            report_ice,
+            read_config,
+            save_config
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
