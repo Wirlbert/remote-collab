@@ -11,5 +11,5 @@ serde_json.workspace = true
 version = "0.62"
 features = [
     "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi",
-    "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemServices",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemServices", "Win32_Security", "Win32_System_Threading",
 ]

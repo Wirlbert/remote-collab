@@ -16,8 +16,11 @@ use windows::Win32::{
     },
 };
 
+mod classify;
 mod keyboard;
-pub struct WindowsDesktop;
+pub struct WindowsDesktop {
+    targets: classify::Targets,
+}
 
 fn hwnd(w: Win) -> HWND {
     HWND(w as *mut _)
@@ -31,8 +34,13 @@ fn post(w: Win, msg: u32, wp: usize, lp: isize) -> Posted {
         return Err(Reason::NoTarget);
     }
     // SAFETY: Only scalar message payloads are queued. No borrowed pointers cross threads.
-    unsafe { PostMessageW(Some(hwnd(w)), msg, WPARAM(wp), LPARAM(lp)) }
-        .map_err(|_| Reason::NoTarget)
+    unsafe { PostMessageW(Some(hwnd(w)), msg, WPARAM(wp), LPARAM(lp)) }.map_err(|err| {
+        if err.code() == windows::Win32::Foundation::E_ACCESSDENIED {
+            Reason::Elevated
+        } else {
+            Reason::NoTarget
+        }
+    })
 }
 impl WindowsDesktop {
     pub fn on_injection_thread() -> Self {
@@ -43,7 +51,9 @@ impl WindowsDesktop {
         {
             eprintln!("Unable to set per-monitor DPI context on input thread");
         }
-        Self
+        Self {
+            targets: classify::Targets::default(),
+        }
     }
 }
 impl Desktop for WindowsDesktop {
@@ -79,12 +89,8 @@ impl Desktop for WindowsDesktop {
         // SAFETY: This query accepts stale window handles.
         unsafe { IsWindow(Some(hwnd(w))) }.as_bool()
     }
-    fn classify(&mut self, _: Win, policy: &Policy) -> Posted {
-        if policy.block_own_process {
-            Err(Reason::OwnWindow)
-        } else {
-            Ok(())
-        }
+    fn classify(&mut self, w: Win, policy: &Policy) -> Posted {
+        self.targets.check(self.root(w), w, policy)
     }
     fn hit_test(&self, w: Win, p: Point) -> Hit {
         let mut hit = 0;
