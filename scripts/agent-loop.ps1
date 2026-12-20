@@ -43,9 +43,10 @@ function Invoke-Gates {
         & $cmd *>> $out
         if ($LASTEXITCODE) { return $false }
     }
-    if (Test-Path (Join-Path $Root 'apps/desktop/package.json')) {
-        foreach ($cmd in @({ pnpm -C apps/desktop lint }, { pnpm -C apps/desktop test })) {
-            & $cmd *>> $out
+    foreach ($pkg in @('apps/desktop', 'services/signaling-worker')) {
+        if (-not (Test-Path (Join-Path $Root "$pkg/package.json"))) { continue }
+        foreach ($script in @('lint', 'test')) {
+            pnpm -C $pkg $script *>> $out
             if ($LASTEXITCODE) { return $false }
         }
     }
