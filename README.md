@@ -10,7 +10,7 @@ Windows 雙端遠端協作軟體：連線到對方電腦共享畫面與操作，
 ## 技術
 
 - Rust + Tauri 2（前端 TypeScript），僅支援 Windows 10 21H2+ / 11
-- WebRTC P2P（webrtc-rs ↔ WebView2），自架 WebSocket 信令伺服器
+- WebRTC P2P（webrtc-rs ↔ WebView2）；公開信令服務跑在 Cloudflare Workers + Durable Objects（[services/signaling-worker](services/signaling-worker)），區網離線可用 Rust 自架伺服器（[services/signaling](services/signaling)）
 - Windows.Graphics.Capture / DXGI 擷取，Media Foundation 硬體 H.264 編碼（退路 OpenH264）
 
 ## 開發

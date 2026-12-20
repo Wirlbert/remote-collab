@@ -7,7 +7,7 @@ use std::{
 };
 
 // Replace the placeholder with the deployed workers.dev endpoint before release.
-pub const PUBLIC_SIGNALING_URL: &str = "wss://remote-collab-signaling.example.workers.dev/ws";
+pub const PUBLIC_SIGNALING_URL: &str = "wss://remote-collab-signaling.w0327.workers.dev/ws";
 const LEGACY_DEFAULT_URL: &str = "ws://127.0.0.1:8787/ws";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
