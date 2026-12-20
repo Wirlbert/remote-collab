@@ -108,20 +108,24 @@ impl Device {
         unsafe {
             texture.GetDesc(&mut desc);
             anyhow::ensure!(
-                desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                matches!(desc.Format, DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_NV12)
                     && desc.MipLevels == 1
                     && desc.ArraySize == 1
                     && desc.SampleDesc.Count == 1,
-                "expected BGRA8"
+                "expected BGRA8 or NV12"
             );
             let staging = self.texture((desc.Width, desc.Height), desc.Format, true)?;
             self.context.CopyResource(&staging, texture);
             let mut map = D3D11_MAPPED_SUBRESOURCE::default();
             self.context
                 .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
-            let stride = desc.Width as usize * 4;
-            let mut result = Vec::with_capacity(stride * desc.Height as usize);
-            for row in 0..desc.Height as usize {
+            let (stride, rows) = if desc.Format == DXGI_FORMAT_NV12 {
+                (desc.Width as usize, desc.Height as usize * 3 / 2)
+            } else {
+                (desc.Width as usize * 4, desc.Height as usize)
+            };
+            let mut result = Vec::with_capacity(stride * rows);
+            for row in 0..rows {
                 let p = map.pData.cast::<u8>().add(row * map.RowPitch as usize);
                 result.extend_from_slice(std::slice::from_raw_parts(p, stride));
             }

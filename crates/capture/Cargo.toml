@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+openh264 = "0.9"
 
 [dependencies.windows]
 version = "0.62"

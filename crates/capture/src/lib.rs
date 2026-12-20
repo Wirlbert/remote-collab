@@ -58,3 +58,5 @@ mod tests {
         assert_eq!(source.next_frame().unwrap().size, source.size());
     }
 }
+mod software;
+pub use software::SoftwareEncoder;
