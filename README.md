@@ -1,0 +1,25 @@
+# 遠端協作（RemoteCollab）
+
+Windows 雙端遠端協作軟體：連線到對方電腦共享畫面與操作，目標是雙方滑鼠、鍵盤互不衝突，可以「一人做一件事」。
+
+> 目前為早期測試版（v0.1.0-alpha）：已完成配對、加密 P2P 連線與畫面串流，Guest 暫時只能觀看。
+
+- 下載測試版：見 [Releases](../../releases)
+- 測試說明：[docs/testing-guide.md](docs/testing-guide.md)
+
+## 技術
+
+- Rust + Tauri 2（前端 TypeScript），僅支援 Windows 10 21H2+ / 11
+- WebRTC P2P（webrtc-rs ↔ WebView2），自架 WebSocket 信令伺服器
+- Windows.Graphics.Capture / DXGI 擷取，Media Foundation 硬體 H.264 編碼（退路 OpenH264）
+
+## 開發
+
+本專案以 [OpenSpec](https://github.com/Fission-AI/OpenSpec) 管理變更，由 Claude Code 與 Codex 自動協作開發，規則見 [AGENTS.md](AGENTS.md)。
+
+```powershell
+cargo test --workspace
+pnpm -C apps/desktop install
+pnpm -C apps/desktop tauri build
+cargo build --release -p signaling
+```
