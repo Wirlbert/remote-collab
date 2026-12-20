@@ -2,7 +2,7 @@
 
 ## 1. 輸入協定與注入狀態機（平台無關）
 
-- [ ] 1.1 建立 `crates/input`（加入 workspace），`protocol` 模組依 design D2 實作輸入協定 v1 的型別、`parse(&str) -> Result<Input, Reject>`（未知 `v`/`t`、缺欄位、座標不在 [0,1]、文字 0 或超過 256 字元、白名單外 `code`、`dx`/`dy` 超過 ±1200 皆拒絕）與每秒 500 則的限流器（可注入時鐘）；Host→Guest 的 `control`/`input.blocked` 序列化；驗證：`cargo test -p input protocol::` 涵蓋每種輸入的合法樣本、每種拒絕原因、限流第 501 則被丟棄且下一秒恢復
+- [x] 1.1 建立 `crates/input`（加入 workspace），`protocol` 模組依 design D2 實作輸入協定 v1 的型別、`parse(&str) -> Result<Input, Reject>`（未知 `v`/`t`、缺欄位、座標不在 [0,1]、文字 0 或超過 256 字元、白名單外 `code`、`dx`/`dy` 超過 ±1200 皆拒絕）與每秒 500 則的限流器（可注入時鐘）；Host→Guest 的 `control`/`input.blocked` 序列化；驗證：`cargo test -p input protocol::` 涵蓋每種輸入的合法樣本、每種拒絕原因、限流第 501 則被丟棄且下一秒恢復
 - [ ] 1.2 `injector` 模組：`trait Desktop`、`Injector`（`Policy`、控制旗標、capture、鍵盤目標、按住中的鍵、雙擊判定、`input.blocked` 每原因 3 秒節流）依 design D1、D3–D6，以假 `Desktop` 測試；驗證：`cargo test -p input injector::` 涵蓋：旗標關閉時不注入、拖曳期間移動送給 capture 視窗、按下的視窗成為鍵盤目標、雙擊條件成立才送 DBLCLK、`HTCLOSE`/`HTMINBUTTON` 轉系統命令、`HTCAPTION` 拖曳與邊框回報 `nonclient`、`Revoke` 補送所有放開並清除目標、`OwnProcess`/`Elevated`/`Uwp` 不注入且回報對應原因、節流
 
 ## 2. Win32 實作
