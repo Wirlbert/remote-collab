@@ -15,7 +15,7 @@
 
 ## 3. 協定一致性測試
 
-- [ ] 3.1 將 `services/signaling/tests/ws.rs` 中不依賴注入時鐘的情境抽到 `services/signaling/tests/conformance.rs`，以 `SIGNALING_URL` 選擇對象（未設定時啟動本機 Rust 伺服器）；`ws.rs` 保留時鐘相關情境；驗證：`cargo test -p signaling` 全部通過，測試總數不減少
+- [x] 3.1 將 `services/signaling/tests/ws.rs` 中不依賴注入時鐘的情境抽到 `services/signaling/tests/conformance.rs`，以 `SIGNALING_URL` 選擇對象（未設定時啟動本機 Rust 伺服器）；`ws.rs` 保留時鐘相關情境；驗證：`cargo test -p signaling` 全部通過，測試總數不減少
 - [ ] 3.2 對 `wrangler dev` 執行一致性測試並寫成腳本 `services/signaling-worker/scripts/conformance.ps1`（啟動 `wrangler dev --port 8787`、等待就緒、`$env:SIGNALING_URL='ws://127.0.0.1:8787/ws'; cargo test -p signaling --test conformance`、結束後關閉）；驗證：執行腳本全部通過
 
 ## 4. 用戶端預設值
