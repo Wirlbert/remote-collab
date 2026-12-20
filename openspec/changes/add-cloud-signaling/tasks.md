@@ -26,7 +26,7 @@
 ## 5. 部署與發佈（由 Claude Code 在 agent-loop 外執行）
 
 - [ ] 5.1 [手動驗證] `wrangler deploy` 部署 Worker，把實際網址填入 `PUBLIC_SIGNALING_URL`，以 `SIGNALING_URL=<正式 wss 網址> cargo test -p signaling --test conformance` 對正式環境跑一致性測試；瀏覽器開啟服務網址確認回 404/426（待手動驗證：由 Claude Code 在迴圈外部署，填入正式 wss 網址後執行一致性測試，確認 `/` 回 404、`/ws` 非升級請求回 426。）
-- [ ] 5.2 [手動驗證] 更新 `services/signaling-worker/README.md`（部署、回滾、查看 log）與 `docs/testing-guide.md`（預設即可跨網路連線，自架伺服器改為進階選項），版本號改為 0.1.0-alpha.2，建置並發佈 GitHub prerelease `v0.1.0-alpha.2`；以 release 版雙開對正式服務完成一次配對
+- [ ] 5.2 [手動驗證] 更新 `services/signaling-worker/README.md`（部署、回滾、查看 log）與 `docs/testing-guide.md`（預設即可跨網路連線，自架伺服器改為進階選項），版本號改為 0.1.0-alpha.2，建置並發佈 GitHub prerelease `v0.1.0-alpha.2`；以 release 版雙開對正式服務完成一次配對（待手動驗證：由 Claude Code 在正式服務驗證通過後更新部署與測試文件、調整版本並建置發佈 `v0.1.0-alpha.2`，雙開發佈版完成配對。）
 
 ## Workflow follow-up
 
