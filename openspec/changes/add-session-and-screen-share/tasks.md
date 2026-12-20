@@ -23,7 +23,7 @@
 
 - [x] 4.1 定義 `FrameSource` 與 `VideoEncoder` trait、`Frame`、`EncoderKind`（design D5/D6），建立 `platform/` 模組與 D3D11 device 建立；驗證：`cargo test -p capture` 編譯與 trait 單元測試通過
 - [ ] 4.2 實作 WGC 主螢幕擷取（含游標、Win11 關閉邊框）；驗證：`cargo run -p capture --example grab -- --source wgc --frames 60 --out target/grab.png` 輸出畫面截圖並印出平均 FPS ≥ 30 [手動驗證]（待手動驗證：播放動態畫面，執行上述 WGC 指令，檢查游標、Win11 邊框、PNG 與平均 FPS ≥ 30）
-- [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]（待手動驗證：以 --source dxgi 擷取動態畫面，切換解析度後檢查 PNG、游標及持續更新）
+- [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]（待手動驗證：以 --source dxgi 擷取動態畫面，切換解析度後檢查 PNG、游標及持續更新；另依實機驗證文件第 4.3 節，在硬體編碼串流中切換解析度，確認 Host 仍顯示「硬體編碼」且 Guest 畫面持續更新）
 - [ ] 4.4 實作 D3D11 VideoProcessor 縮放與 BGRA→NV12（>1920×1080 等比縮小、寬高取偶數）；驗證：單元測試計算輸出尺寸（2560×1440→1920×1080、3440×1440→1920×802）；`grab` 範例加 `--scale` 輸出 NV12 轉回的 PNG 目視正確 [手動驗證]（待手動驗證：執行 grab --scale，檢查高解析度畫面比例、顏色與四角完整性）
 - [x] 4.5 實作 openh264 軟體編碼器（staging 讀回、I420、強制關鍵影格）；驗證：`cargo test -p capture openh264` 以合成畫面編碼，確認輸出為 Annex-B、首幀與 `request_keyframe()` 後為 IDR
 - [ ] 4.6 實作 Media Foundation 硬體 H.264 MFT（非同步事件、DXGI device manager、低延遲 CBR 8 Mbps、Constrained Baseline、強制 IDR）與失敗自動降級為 openh264；驗證：`cargo run -p capture --example encode -- --seconds 5 --out target/out.h264` 印出 `EncoderKind`，`ffprobe target/out.h264` 可解析 [手動驗證]（待手動驗證：執行 encode 範例與 ffprobe，記錄編碼器、解析度及可解碼性，再加 --force-software-encoder 複測）
@@ -51,7 +51,7 @@
 
 - [x] 8.1 信令伺服器：Guest 在等待同意期間斷線時，`disconnect` 也要移除 `guest == id` 的請求，並通知 Host 取消同意對話框、回到 `WaitingForGuest`（新增伺服器→Host 的取消訊息，更新 design D3 訊息表與 core 協定型別/狀態機/前端）；`decide` 先確認 Guest 在線再消耗配對碼；驗證：`cargo test -p signaling` 新增整合測試「Guest 等待中斷線 → Host 收到取消、其他 Guest 可立即加入、錯誤計數未增加」，並有 `cargo test -p core` 與 Vitest 覆蓋取消後的狀態與對話框關閉
 - [x] 8.2 信令伺服器：每 IP 限流只計入找不到對應 Host 的 `guest.join`（與 design D3 一致），有效配對碼不計次；驗證：`cargo test -p signaling` 新增測試「同一 IP 連續 11 次以有效碼加入不被限流；11 次無效碼第 11 次被限流」
-- [ ] 8.3 硬體編碼：輸入/輸出尺寸改變時重建硬體 MFT 而不是永久降級到 OpenH264（重建失敗才降級）；驗證：`cargo test -p capture` 以 mock 編碼器測試 `AdaptiveEncoder` 在尺寸改變時重建、重建失敗才降級；實機切換解析度後 Host 仍顯示硬體編碼，併入 4.3 手動驗證
+- [x] 8.3 硬體編碼：輸入/輸出尺寸改變時重建硬體 MFT 而不是永久降級到 OpenH264（重建失敗才降級）；驗證：`cargo test -p capture` 以 mock 編碼器測試 `AdaptiveEncoder` 在尺寸改變時重建、重建失敗才降級；實機切換解析度後 Host 仍顯示硬體編碼，併入 4.3 手動驗證
 
 ## Workflow follow-up
 

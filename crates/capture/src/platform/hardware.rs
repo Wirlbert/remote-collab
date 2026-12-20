@@ -187,9 +187,17 @@ impl Hardware {
             Ok(data)
         }
     }
+}
 
+type Size = (u32, u32);
+
+trait HardwareSession {
+    fn encode(&mut self, frame: &Frame, key: bool) -> Result<Vec<u8>>;
+}
+
+impl HardwareSession for Hardware {
     fn encode(&mut self, frame: &Frame, key: bool) -> Result<Vec<u8>> {
-        let Pixels::Nv12(texture) = &frame.pixels else {
+        let Pixels::Nv12 { texture, .. } = &frame.pixels else {
             bail!("expected NV12")
         };
         ensure!(frame.size == self.size, "resolution changed");
@@ -252,41 +260,67 @@ impl Hardware {
     }
 }
 
+type OpenHardware = Box<dyn FnMut(Size) -> Result<Box<dyn HardwareSession>>>;
+
 pub struct AdaptiveEncoder {
-    gpu: Device,
-    hardware: Option<Hardware>,
+    gpu: Option<Device>,
+    open: OpenHardware,
+    hardware: Option<Box<dyn HardwareSession>>,
+    source_size: Option<Size>,
+    output_size: Size,
     software: Option<SoftwareEncoder>,
     key: bool,
 }
 impl AdaptiveEncoder {
     pub fn new(gpu: Device, size: (u32, u32), force_software: bool) -> Self {
-        let hardware = if force_software {
-            None
-        } else {
-            Hardware::new(&gpu, size)
-                .map_err(|e| eprintln!("Using OpenH264: {e:#}"))
-                .ok()
-        };
-        Self {
+        Self::with_factory(
+            Some(gpu.clone()),
+            size,
+            force_software,
+            Box::new(move |size| Ok(Box::new(Hardware::new(&gpu, size)?))),
+        )
+    }
+
+    fn with_factory(
+        gpu: Option<Device>,
+        size: Size,
+        force_software: bool,
+        open: OpenHardware,
+    ) -> Self {
+        let mut encoder = Self {
             gpu,
-            hardware,
+            open,
+            hardware: None,
+            source_size: None,
+            output_size: size,
             software: None,
             key: false,
+        };
+        if !force_software {
+            encoder.open_hardware(size);
         }
+        encoder
     }
-}
-impl VideoEncoder for AdaptiveEncoder {
-    fn kind(&self) -> EncoderKind {
-        if self.hardware.is_some() {
-            EncoderKind::Hardware
-        } else {
-            EncoderKind::Software
+
+    fn open_hardware(&mut self, size: Size) {
+        // Release the previous MFT first. Some drivers allow only one active session.
+        drop(self.hardware.take());
+        self.output_size = size;
+        self.hardware = (self.open)(size)
+            .map_err(|e| eprintln!("Using OpenH264: {e:#}"))
+            .ok();
+    }
+
+    fn encode_scaled(&mut self, frame: &Frame, source_size: Size) -> Result<Vec<u8>> {
+        let resized = self
+            .source_size
+            .replace(source_size)
+            .is_some_and(|prev| prev != source_size)
+            || self.output_size != frame.size;
+        if self.hardware.is_some() && resized {
+            self.open_hardware(frame.size);
+            self.key = true;
         }
-    }
-    fn request_keyframe(&mut self) {
-        self.key = true;
-    }
-    fn encode(&mut self, frame: &Frame) -> Result<Vec<u8>> {
         let key = std::mem::take(&mut self.key);
         if let Some(hw) = &mut self.hardware {
             match hw.encode(frame, key) {
@@ -298,12 +332,126 @@ impl VideoEncoder for AdaptiveEncoder {
             }
         }
         if self.software.is_none() {
-            self.software = Some(SoftwareEncoder::new(Some(self.gpu.clone()))?);
+            self.software = Some(SoftwareEncoder::new(self.gpu.clone())?);
         }
         let sw = self.software.as_mut().unwrap();
         if key {
             sw.request_keyframe();
         }
         sw.encode(frame)
+    }
+}
+
+impl VideoEncoder for AdaptiveEncoder {
+    fn kind(&self) -> EncoderKind {
+        if self.hardware.is_some() {
+            EncoderKind::Hardware
+        } else {
+            EncoderKind::Software
+        }
+    }
+
+    fn request_keyframe(&mut self) {
+        self.key = true;
+    }
+
+    fn encode(&mut self, frame: &Frame) -> Result<Vec<u8>> {
+        let source_size = match &frame.pixels {
+            Pixels::Nv12 { source_size, .. } => *source_size,
+            _ => frame.size,
+        };
+        self.encode_scaled(frame, source_size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MockHardware {
+        size: Size,
+        generation: u8,
+    }
+
+    impl HardwareSession for MockHardware {
+        fn encode(&mut self, frame: &Frame, key: bool) -> Result<Vec<u8>> {
+            assert_eq!(frame.size, self.size);
+            Ok(vec![self.generation, u8::from(key)])
+        }
+    }
+
+    fn mock_encoder(fail_reopen: bool) -> AdaptiveEncoder {
+        let mut generation = 0;
+        AdaptiveEncoder::with_factory(
+            None,
+            (320, 180),
+            false,
+            Box::new(move |size| {
+                generation += 1;
+                if fail_reopen && generation == 2 {
+                    bail!("mock MFT failed to reopen")
+                }
+                Ok(Box::new(MockHardware { size, generation }))
+            }),
+        )
+    }
+
+    fn frame(size: Size) -> Frame {
+        Frame {
+            size,
+            pixels: Pixels::I420(vec![128; (size.0 * size.1 * 3 / 2) as usize]),
+            timestamp: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn adaptive_encoder_rebuilds_once_per_resolution_change() -> Result<()> {
+        let mut encoder = mock_encoder(false);
+        let first = frame((320, 180));
+        assert_eq!(encoder.encode(&first)?, [1, 0]);
+        assert_eq!(encoder.encode(&first)?, [1, 0]);
+        let second = frame((640, 360));
+        assert_eq!(encoder.encode(&second)?, [2, 1]);
+        assert_eq!(encoder.encode(&second)?, [2, 0]);
+        let full_hd = frame((1920, 1080));
+        assert_eq!(encoder.encode_scaled(&full_hd, (3840, 2160))?, [3, 1]);
+        assert_eq!(encoder.encode_scaled(&full_hd, (2560, 1440))?, [4, 1]);
+        assert_eq!(encoder.encode_scaled(&full_hd, (2560, 1440))?, [4, 0]);
+        // A different output size alone also requires a new MFT.
+        assert_eq!(encoder.encode_scaled(&second, (2560, 1440))?, [5, 1]);
+        assert_eq!(encoder.kind(), EncoderKind::Hardware);
+        Ok(())
+    }
+
+    #[test]
+    fn adaptive_encoder_uses_software_for_the_same_frame_if_rebuild_fails() -> Result<()> {
+        let mut encoder = mock_encoder(true);
+        assert_eq!(encoder.encode(&frame((320, 180)))?, [1, 0]);
+        assert_eq!(encoder.kind(), EncoderKind::Hardware);
+        let bytes = encoder.encode(&frame((640, 360)))?;
+        assert_eq!(encoder.kind(), EncoderKind::Software);
+        assert!(
+            bytes
+                .windows(4)
+                .any(|n| n[..3] == [0, 0, 1] && n[3] & 31 == 5)
+        );
+        assert!(!encoder.encode(&frame((320, 180)))?.is_empty());
+        assert_eq!(encoder.kind(), EncoderKind::Software);
+        Ok(())
+    }
+
+    #[test]
+    fn forced_software_never_opens_hardware_on_resize() -> Result<()> {
+        let mut encoder = AdaptiveEncoder::with_factory(
+            None,
+            (320, 180),
+            true,
+            Box::new(|_| panic!("forced software opened hardware")),
+        );
+        for size in [(320, 180), (640, 360)] {
+            assert!(!encoder.encode(&frame(size))?.is_empty());
+            assert_eq!(encoder.kind(), EncoderKind::Software);
+        }
+        Ok(())
     }
 }

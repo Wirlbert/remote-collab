@@ -7,7 +7,11 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 #[derive(Clone)]
 pub enum Pixels {
     Bgra(ID3D11Texture2D),
-    Nv12(ID3D11Texture2D),
+    Nv12 {
+        texture: ID3D11Texture2D,
+        // Different desktop resolutions can scale to the same NV12 dimensions.
+        source_size: (u32, u32),
+    },
     I420(Vec<u8>),
 }
 

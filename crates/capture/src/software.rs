@@ -52,7 +52,7 @@ impl VideoEncoder for SoftwareEncoder {
         let area = w * h;
         let data = match &frame.pixels {
             Pixels::I420(data) => data.clone(),
-            Pixels::Nv12(texture) => {
+            Pixels::Nv12 { texture, .. } => {
                 let bytes = self
                     .gpu
                     .as_ref()

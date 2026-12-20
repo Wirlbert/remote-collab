@@ -84,13 +84,16 @@ impl Scaler {
         };
         Ok(Frame {
             size: self.output,
-            pixels: Pixels::Nv12(self.blit(texture, DXGI_FORMAT_NV12)?),
+            pixels: Pixels::Nv12 {
+                texture: self.blit(texture, DXGI_FORMAT_NV12)?,
+                source_size: frame.size,
+            },
             timestamp: frame.timestamp,
         })
     }
 
     pub fn preview(gpu: Device, frame: &Frame) -> Result<ID3D11Texture2D> {
-        let Pixels::Nv12(input) = &frame.pixels else {
+        let Pixels::Nv12 { texture: input, .. } = &frame.pixels else {
             bail!("expected NV12")
         };
         let scaler = Self::new(gpu, frame.size)?;
