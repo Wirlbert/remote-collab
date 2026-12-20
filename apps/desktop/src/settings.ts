@@ -10,9 +10,9 @@ export function settingsPage(root: HTMLElement, invoke: Command, error: (e: unkn
     <form id="settings-form">
       <h2>連線設定</h2>
       <label>裝置名稱<input name="device" required maxlength="80"></label>
-      <label>信令位址<input name="url" required placeholder="ws://127.0.0.1:8787/ws"></label>
+      <label>信令位址<input name="url" required placeholder="預設使用公開伺服器"></label>
       <label>STUN 伺服器<textarea name="stun" rows="3" placeholder="每行一個位址"></textarea></label>
-      <small>離線區網請清空 STUN 清單，兩端使用相同的區網信令位址。</small>
+      <small>預設使用公開伺服器；區網離線時改填區網信令位址並清空 STUN。</small>
       <p role="alert"></p>
       <div class="actions"><button type="button">取消</button><button class="primary">儲存</button></div>
     </form>`

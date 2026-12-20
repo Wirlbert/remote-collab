@@ -9,6 +9,12 @@ test("offline settings save an empty STUN list", async () => {
   mount(document.body, invoke)
   document.getElementById("settings")!.click()
   await Promise.resolve()
+  const url = document.querySelector<HTMLInputElement>('#settings-form input[name="url"]')!
+  expect(url.placeholder).toBe("預設使用公開伺服器")
+  expect(url.value).toBe(config.signaling_url)
+  expect(document.querySelector("#settings-form small")!.textContent).toBe(
+    "預設使用公開伺服器；區網離線時改填區網信令位址並清空 STUN。",
+  )
   expect(document.querySelector("textarea")!.value).toBe("stun:example.org")
   document.querySelector("textarea")!.value = ""
   document.querySelector<HTMLFormElement>("#settings-form")!.requestSubmit()
