@@ -8,3 +8,4 @@ anyhow.workspace = true
 collab-core.workspace = true
 tokio.workspace = true
 webrtc = "0.14"
+capture.workspace = true

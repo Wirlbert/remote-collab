@@ -31,7 +31,7 @@
 ## 5. WebRTC 傳輸（crates/transport）
 
 - [x] 5.1 以 webrtc-rs 建立 Host 端 PeerConnection（STUN 設定、H.264 sendonly track `42e01f`、`control` DataChannel、ICE candidate 回呼）並產生 offer；驗證：`cargo test -p transport` 檢查 offer SDP 含 H264 `profile-level-id=42e01f` 與 DataChannel
-- [ ] 5.2 擷取→編碼→track 串流管線（獨立 tokio task / 專用執行緒、30 FPS 節拍、會話結束即停止），並把 RTCP PLI/FIR 轉為 `request_keyframe()`；驗證：迴路整合測試（同行程 webrtc-rs 接收端，使用合成 FrameSource + openh264）收到 ≥ 30 幀 H.264 且送出 PLI 後 1 秒內收到 IDR
+- [x] 5.2 擷取→編碼→track 串流管線（獨立 tokio task / 專用執行緒、30 FPS 節拍、會話結束即停止），並把 RTCP PLI/FIR 轉為 `request_keyframe()`；驗證：迴路整合測試（同行程 webrtc-rs 接收端，使用合成 FrameSource + openh264）收到 ≥ 30 幀 H.264 且送出 PLI 後 1 秒內收到 IDR
 - [ ] 5.3 `control` DataChannel 心跳（2 秒）與 `bye`，以及 ICE 狀態到狀態機事件的對應（disconnected 10 秒、failed、20 秒未連線）；驗證：迴路測試中關閉接收端，Host 2 秒內進入 `Ended(PeerLeft)`；模擬 ICE 不通時 20 秒內 `Ended(IceFailed)`
 
 ## 6. 桌面程式（apps/desktop）

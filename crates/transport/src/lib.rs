@@ -161,3 +161,5 @@ async fn h264_sendonly_offer() -> Result<()> {
     host.pc.close().await?;
     Ok(())
 }
+mod stream;
+pub use stream::{Pipeline, StreamNotice};
