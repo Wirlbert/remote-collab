@@ -9,7 +9,9 @@
 param(
     [Parameter(Mandatory)] [string] $Change,
     [int] $MaxRounds = 3,
-    [switch] $SkipGates
+    [switch] $SkipGates,
+    # 跳過第一輪的 Codex 實作，直接從品質閘門 + Claude 審查開始（上一次迴圈中斷在審查時用）
+    [switch] $StartWithReview
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +46,31 @@ function Invoke-Gates {
     return $true
 }
 
+# Codex 的 workspace-write 沙箱會把 .git 設為唯讀；它改在獨立 git 副本 commit 並匯出 bundle。
+# 這裡把 bundle 的提交匯回本 repo 的分支（工作區檔案已由 Codex 直接寫好，只移動分支指標與索引）。
+$Bundle = Join-Path $Root ".agent-logs/$Change.bundle"
+function Import-CodexBundle {
+    if (-not (Test-Path $Bundle)) { return }
+    git bundle verify -q $Bundle 2>$null
+    if ($LASTEXITCODE) { Write-Warning "bundle 驗證失敗，略過匯入：$Bundle"; return }
+    git fetch -q $Bundle "refs/heads/$branch`:refs/codex/import"
+    git merge-base --is-ancestor HEAD refs/codex/import
+    if ($LASTEXITCODE) { throw "bundle 的提交不是目前分支的延伸，請人工處理：$Bundle" }
+    git reset -q refs/codex/import
+    $dirty = git status --porcelain
+    if ($dirty) { Write-Warning "匯入 bundle 後工作區與提交不一致：`n$dirty" }
+    Remove-Item $Bundle
+    Write-Host "已匯入 Codex 提交：$(git log --oneline -1)"
+}
+
+# 預檢 Claude CLI 登入狀態，避免 Codex 跑完幾十分鐘後才在審查時失敗
+$probe = claude -p '只回覆 OK' 2>&1 | Out-String
+if ($LASTEXITCODE -or $probe -match 'Failed to authenticate|401|expired') {
+    throw "Claude CLI 無法使用（$($probe.Trim())）。請先在終端機執行 claude 並用 /login 重新登入。"
+}
+
 for ($round = 1; $round -le $MaxRounds; $round++) {
+  if (-not ($StartWithReview -and $round -eq 1)) {
     Write-Host "=== 第 $round 輪：Codex 實作 ===" -ForegroundColor Cyan
 
     $feedback = ''
@@ -59,6 +85,8 @@ for ($round = 1; $round -le $MaxRounds; $round++) {
     $codexPrompt = @"
 使用 openspec-apply-change 技能實作 OpenSpec change「$Change」。
 嚴格遵守 AGENTS.md。一個任務一個 commit；每個 commit 前跑完品質閘門。
+若 .git 因沙箱無法寫入：在 .agent-logs/change.git 維護一份 clone，於同名分支 $branch commit，
+結束前以 git bundle create .agent-logs/$Change.bundle $branch 匯出（必須是目前 HEAD 的延伸），腳本會自動匯入。
 $feedback
 全部可自動完成的任務做完後停止，最後輸出：已完成任務清單、待手動驗證項目、遇到的阻礙。
 "@
@@ -66,14 +94,18 @@ $feedback
         -c 'sandbox_workspace_write.network_access=true' `
         -o (Join-Path $LogDir "codex-round$round.md") $codexPrompt
     if ($LASTEXITCODE) { throw "Codex 執行失敗（exit $LASTEXITCODE）" }
+    Import-CodexBundle
+  }
 
     Write-Host "=== 第 $round 輪：品質閘門 ===" -ForegroundColor Cyan
     $gatesOk = Invoke-Gates
     if (-not $gatesOk) { Write-Warning "品質閘門未通過，交回 Codex 修正"; continue }
 
     Write-Host "=== 第 $round 輪：Claude 審查 ===" -ForegroundColor Cyan
+    Remove-Item $Review -ErrorAction SilentlyContinue   # 避免讀到上一輪的舊結論
+    $summary = Get-ChildItem $LogDir -Filter 'codex-round*.md' | Sort-Object LastWriteTime | Select-Object -Last 1
     $claudePrompt = @"
-使用 openspec-verify-change 技能審查 change「$Change」的實作（Codex 的實作摘要見 .agent-logs/$Change/codex-round$round.md）。
+使用 openspec-verify-change 技能審查 change「$Change」的實作（Codex 最近一輪的實作摘要見 .agent-logs/$Change/$($summary.Name)）。
 依 CLAUDE.md 規則把結論寫入 openspec/changes/$Change/review.md，第一行必須是 VERDICT: PASS 或 VERDICT: FAIL。
 標註「待手動驗證」的任務不算 FAIL，但要列在 review.md 的「待手動驗證」段落。
 "@
@@ -85,6 +117,9 @@ $feedback
     if (-not (Test-Path $Review)) { throw "Claude 沒有產出 review.md，見 .agent-logs/$Change/claude-round$round.log" }
     $verdict = Get-Content $Review -TotalCount 1
     Write-Host $verdict
+    if ($verdict -notmatch 'PASS') {
+        git add $Review; git commit -q -m "$Change`: review FAIL (round $round)"
+    }
     if ($verdict -match 'PASS') {
         git add $Review; git commit -m "$Change`: review PASS (round $round)" | Out-Null
         Write-Host "審查通過。下一步：手動驗證項目確認後，執行 /openspec-archive-change $Change 並合併 $branch。" -ForegroundColor Green
