@@ -75,7 +75,7 @@ Offer 由 Host 建立（sendonly video + `control` DataChannel），Guest 回 an
 ### D4. 會話狀態機（`crates/core`）
 
 狀態：`Idle → Registering → WaitingForGuest(code) → AwaitingConsent → Connecting → Connected → Ended(reason)`（Guest 端：`Idle → Joining → AwaitingHostApproval → Connecting → Connected → Ended(reason)`）。
-`EndReason = UserLeft | PeerLeft | NetworkLost | Rejected | Timeout | IceFailed | SignalingUnreachable`。
+`EndReason = UserLeft | PeerLeft | NetworkLost | Rejected | Timeout | IceFailed | SignalingUnreachable | InvalidCode | CodeLocked`。Host 允許後先進入 `Approving`，收到對應的 `session.started` 才進入 `Connecting`，防止未同意就開始協商。
 狀態機為純函式 `(State, Event) -> (State, Vec<Effect>)`，副作用（送訊息、啟停擷取）由外層執行，方便單元測試涵蓋每個 scenario。
 UI 只訂閱狀態變化（Tauri event `session://state`）。
 
