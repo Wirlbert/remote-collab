@@ -2,7 +2,7 @@
 
 ## 1. Worker 骨架
 
-- [ ] 1.1 建立 `services/signaling-worker/`（pnpm、TypeScript strict、wrangler.jsonc 依 design D1：名稱、`LOBBY` binding、`new_sqlite_classes` migration、當日 compatibility_date）、Vitest + `@cloudflare/vitest-pool-workers`、ESLint；`src/index.ts` 實作路由（`/ws` 非升級回 426、其他路徑 404、升級請求轉交 `idFromName("global")` 並附 `CF-Connecting-IP`）；驗證：`pnpm -C services/signaling-worker test` 含 404/426 測試通過，`pnpm -C services/signaling-worker exec wrangler deploy --dry-run` 成功
+- [x] 1.1 建立 `services/signaling-worker/`（pnpm、TypeScript strict、wrangler.jsonc 依 design D1：名稱、`LOBBY` binding、`new_sqlite_classes` migration、當日 compatibility_date）、Vitest + `@cloudflare/vitest-pool-workers`、ESLint；`src/index.ts` 實作路由（`/ws` 非升級回 426、其他路徑 404、升級請求轉交 `idFromName("global")` 並附 `CF-Connecting-IP`）；驗證：`pnpm -C services/signaling-worker test` 含 404/426 測試通過，`pnpm -C services/signaling-worker exec wrangler deploy --dry-run` 成功
 - [ ] 1.2 把 Worker 的 lint/test 加進 `.github/workflows` 與 AGENTS.md 品質閘門清單的前端段落（`pnpm -C services/signaling-worker lint && pnpm -C services/signaling-worker test`）；驗證：本機執行同樣指令通過
 
 ## 2. 協定實作（Durable Object Lobby）

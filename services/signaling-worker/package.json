@@ -1,0 +1,19 @@
+{
+  "name": "remote-collab-signaling",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "wrangler types && tsc --noEmit && eslint src test",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "~4.1.12",
+    "wrangler": "^4.176.0"
+  }
+}
