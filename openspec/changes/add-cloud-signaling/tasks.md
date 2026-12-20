@@ -22,6 +22,7 @@
 
 - [x] 4.1 依 design D5 新增 `PUBLIC_SIGNALING_URL`（暫用 `wss://remote-collab-signaling.example.workers.dev/ws` placeholder）、`Config::default()` 改用它、`Config::load` 遷移舊預設值；驗證：`cargo test -p core config::` 新增「無設定檔→公開位址」「舊預設→公開位址且其他欄位不變」「自訂區網位址不變」三項測試
 - [x] 4.2 設定頁 placeholder 與說明文字（design D5）；驗證：Vitest 更新 `settings.test.ts` 檢查新文字
+- [x] 4.3 用戶端以 `wss://` 連線前安裝 rustls 加密後端（ring）：部署後對正式環境跑一致性測試時發現 `tokio-tungstenite` 未替 rustls 選擇後端，`wss://` 連線 panic（`no process-level CryptoProvider`），桌面程式連公開服務也會受影響；新增 `collab_core::install_tls_provider()` 並於 `client::run` 與一致性測試呼叫；驗證：`cargo test -p core tls_tests`，`SIGNALING_URL=wss://<正式網址> cargo test -p signaling --test conformance` 5/5 通過
 
 ## 5. 部署與發佈（由 Claude Code 在 agent-loop 外執行）
 

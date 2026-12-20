@@ -7,6 +7,7 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message as Wire;
 
 async fn server() -> String {
+    collab_core::install_tls_provider();
     match std::env::var("SIGNALING_URL") {
         Ok(url) => return url,
         Err(std::env::VarError::NotPresent) => {}

@@ -15,6 +15,8 @@ tokio-tungstenite.workspace = true
 futures-util.workspace = true
 toml = "1"
 anyhow.workspace = true
+# tokio-tungstenite 不替 rustls 選加密後端；明確指定 ring，否則 wss:// 連線會因沒有 CryptoProvider 而 panic
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

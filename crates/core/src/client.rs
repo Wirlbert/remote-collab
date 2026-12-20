@@ -24,6 +24,7 @@ pub async fn run(
     mut commands: UnboundedReceiver<Event>,
     notices: UnboundedSender<Notice>,
 ) {
+    crate::install_tls_provider();
     let (mut state, mut effects) = session::step(State::Idle, start);
     if notices.send(Notice::State(state.clone())).is_err() {
         return;
