@@ -8,7 +8,7 @@
 
 ## 2. 協定型別與會話狀態機（crates/core）
 
-- [ ] 2.1 依 design D3 實作信令訊息型別（serde，`v` 版本欄位、`type` tag、camelCase），含未知版本的錯誤處理；驗證：`cargo test -p core protocol::` 涵蓋每種訊息的序列化往返與 `unsupported_version`
+- [x] 2.1 依 design D3 實作信令訊息型別（serde，`v` 版本欄位、`type` tag、camelCase），含未知版本的錯誤處理；驗證：`cargo test -p core protocol::` 涵蓋每種訊息的序列化往返與 `unsupported_version`
 - [ ] 2.2 依 design D4 實作 Host 與 Guest 狀態機（純函式 `(State, Event) -> (State, Vec<Effect>)`）與 `EndReason`；驗證：`cargo test -p core session::` 涵蓋 session-pairing spec 的每個 scenario（允許、拒絕、30 秒逾時、ICE 20 秒失敗、網路中斷 10 秒、雙方中斷）
 - [ ] 2.3 實作信令客戶端（tokio-tungstenite）把伺服器訊息轉為狀態機事件、執行 Effect；設定檔載入（design D7）；驗證：`cargo test -p core client::` 以 mock WebSocket 伺服器測試註冊與連線失敗（`SignalingUnreachable`）
 

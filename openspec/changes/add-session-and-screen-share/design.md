@@ -56,7 +56,7 @@ WebSocket + JSON，每則訊息都有 `v`（協定版本，目前 `1`）與 `typ
 | S→Guest | `join.pending` | — |
 | S→Host | `join.request` | `requestId: string(uuid)`, `guestName: string` |
 | Host→S | `host.decision` | `requestId: string`, `accept: bool` |
-| S→Guest | `join.accepted` | `sessionId: string(uuid)` |
+| S→Guest | `join.accepted` | `sessionId: string(uuid)`, `hostName: string`（供 Guest 顯示對方裝置名稱） |
 | S→Host | `session.started` | `sessionId: string` |
 | S→Guest | `join.rejected` | `reason: "rejected" \| "timeout"` |
 | 雙向（S 轉送） | `signal` | `sessionId`, `payload: {kind:"offer"\|"answer", sdp:string} \| {kind:"candidate", candidate:string, sdpMid:string?, sdpMLineIndex:u16?}` |
