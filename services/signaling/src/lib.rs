@@ -127,19 +127,12 @@ impl Lobby {
 
     fn receive(&mut self, id: Id, msg: Message, now: i64, ip: IpAddr) {
         self.expire(now);
-        if matches!(msg, Message::Join { .. }) {
-            let times = self.attempts.entry(ip).or_default();
-            if times.len() >= 10 {
-                return self.error(id, ErrorCode::InvalidCode);
-            }
-            times.push_back(now);
-        }
         match msg {
             Message::Register { device_name } if !self.busy(id) => {
                 self.register(id, device_name, now)
             }
             Message::Join { code, device_name } if !self.busy(id) => {
-                self.join(id, code, device_name, now)
+                self.join(id, code, device_name, now, ip)
             }
             Message::Decision { request_id, accept } => self.decide(id, request_id, accept, now),
             Message::Signal {
@@ -178,8 +171,19 @@ impl Lobby {
             || self.requests.values().any(|r| r.guest == id)
     }
 
-    fn join(&mut self, guest: Id, code: String, guest_name: String, now: i64) {
+    fn join(&mut self, guest: Id, code: String, guest_name: String, now: i64, ip: IpAddr) {
         let Some(reg) = self.codes.get(&code) else {
+            let times = self.attempts.entry(ip).or_default();
+            if times.len() >= 10 {
+                return self.send(
+                    guest,
+                    Message::Error {
+                        code: ErrorCode::InvalidCode,
+                        message: "rate_limited".into(),
+                    },
+                );
+            }
+            times.push_back(now);
             return self.error(guest, ErrorCode::InvalidCode);
         };
         let host = reg.host;

@@ -284,41 +284,57 @@ async fn invalid_code_per_ip_rolling_window() {
     let mut host = open(&url).await;
     let code = register(&mut host).await;
     let mut guest = open(&url).await;
+    // A second, well-formed code that cannot match the only registration.
+    let unknown = if code == "000000" { "000001" } else { "000000" };
+    let invalid = M::Join {
+        code: unknown.into(),
+        device_name: "B".into(),
+    };
+    let error = |message: &str| M::Error {
+        code: ErrorCode::InvalidCode,
+        message: message.into(),
+    };
     for _ in 0..10 {
-        send(
-            &mut guest,
-            M::Join {
-                code: "invalid".into(),
-                device_name: "B".into(),
-            },
-        )
-        .await;
-        assert!(matches!(
-            recv(&mut guest).await,
-            M::Error {
-                code: ErrorCode::InvalidCode,
-                ..
-            }
-        ));
+        send(&mut guest, invalid.clone()).await;
+        assert_eq!(recv(&mut guest).await, error("InvalidCode"));
     }
     let mut next = open(&url).await;
+    clock.fetch_add(59_999, Ordering::SeqCst);
+    send(&mut next, invalid.clone()).await;
+    assert_eq!(recv(&mut next).await, error("rate_limited"));
+    request(&mut host, &mut next, &code).await;
+    clock.fetch_add(1, Ordering::SeqCst);
+    send(&mut guest, invalid).await;
+    assert_eq!(recv(&mut guest).await, error("InvalidCode"));
+}
+
+#[tokio::test]
+async fn eleven_valid_joins_from_one_ip_do_not_use_invalid_code_quota() {
+    let (url, _) = server().await;
+    let mut host = open(&url).await;
+    let code = register(&mut host).await;
+    for _ in 0..11 {
+        let mut guest = open(&url).await;
+        let request_id = request(&mut host, &mut guest, &code).await;
+        drop(guest);
+        assert_eq!(recv(&mut host).await, M::Cancelled { request_id });
+    }
+    let mut guest = open(&url).await;
     send(
-        &mut next,
+        &mut guest,
         M::Join {
-            code: code.clone(),
-            device_name: "C".into(),
+            code: "invalid".into(),
+            device_name: "B".into(),
         },
     )
     .await;
-    assert!(matches!(
-        recv(&mut next).await,
+    assert_eq!(
+        recv(&mut guest).await,
         M::Error {
             code: ErrorCode::InvalidCode,
-            ..
+            message: "InvalidCode".into(),
         }
-    ));
-    clock.fetch_add(60_000, Ordering::SeqCst);
-    request(&mut host, &mut next, &code).await;
+    );
 }
 
 #[tokio::test]

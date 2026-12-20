@@ -30,5 +30,5 @@ share.example.com {
 }
 ```
 
-兩端改填 `wss://share.example.com/ws`。伺服器以 TCP 來源 IP 限流，經一般反向代理時同一代理的使用者共用每分鐘十次額度。
+兩端改填 `wss://share.example.com/ws`。伺服器以 TCP 來源 IP 限流，只有找不到 Host 的配對碼會計入每分鐘十次額度，經一般反向代理時同一代理的使用者共用額度。超額時回覆 `invalid_code` 並以 `message` 標示 `rate_limited`，有效碼仍可加入。
 信令只交換配對與 SDP/ICE，無 TURN 中繼，部分 NAT 無法直連。
