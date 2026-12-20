@@ -27,6 +27,7 @@
    cargo test --workspace
    ```
    前端（若有變動）：`pnpm -C apps/desktop lint && pnpm -C apps/desktop test`
+   Worker：`pnpm -C services/signaling-worker lint && pnpm -C services/signaling-worker test`
 5. **標註「[手動驗證]」的任務**：寫好程式與自動化可測的部分，在 tasks.md 該項後面加上 `（待手動驗證：<步驟>）`，不要勾選完成。
 6. **不得修改** `openspec/specs/`（主規格只在 archive 時更新）、`AGENTS.md`、`scripts/agent-loop.ps1`，除非 change 明確要求。
 7. **unsafe / Win32 FFI** 必須集中在 `crates/*-sys` 或標明的 `platform` 模組，每個 `unsafe` 區塊附 `// SAFETY:` 說明。
