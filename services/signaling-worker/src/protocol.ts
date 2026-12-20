@@ -80,6 +80,13 @@ export function decode(text: string): Message | "bad_request" | "unsupported_ver
   if (!isMessage(value)) return "bad_request";
   if ("requestId" in value && uuid(value.requestId)) value.requestId = value.requestId.toLowerCase();
   if ("sessionId" in value && uuid(value.sessionId)) value.sessionId = value.sessionId.toLowerCase();
+  // Serde drops unknown fields and serializes absent Option values as null.
+  if (value.type === "signal") {
+    const p = value.payload;
+    value.payload = p.kind === "candidate"
+      ? { kind: p.kind, candidate: p.candidate, sdpMid: p.sdpMid ?? null, sdpMLineIndex: p.sdpMLineIndex ?? null }
+      : { kind: p.kind, sdp: p.sdp };
+  }
   return value;
 }
 

@@ -202,8 +202,28 @@ export class Lobby extends DurableObject<Env> {
     return this.schedule();
   }
 
+  private sessionPeer(id: string, sessionId: string) {
+    const session = this.sql.exec<{ host: string; guest: string }>(
+      "SELECT host,guest FROM sessions WHERE session_id = ?", sessionId,
+    ).toArray()[0];
+    if (session?.host === id) return session.guest;
+    if (session?.guest === id) return session.host;
+  }
+
+  private leave(id: string, sessionId: string, reason: "left" | "disconnected") {
+    const other = this.sessionPeer(id, sessionId);
+    if (!other) return this.send(id, error("bad_request"));
+    this.sql.exec("DELETE FROM sessions WHERE session_id = ?", sessionId);
+    this.resetPeer(id);
+    this.resetPeer(other);
+    this.send(other, { type: "peer.left", sessionId, reason });
+  }
+
   webSocketClose(ws: WebSocket) {
-    const { peerId } = peer(ws);
+    const { peerId, sessionId } = peer(ws);
+    if (sessionId) this.leave(peerId, sessionId, "disconnected");
+    this.sql.exec("DELETE FROM codes WHERE host = ?", peerId);
+    this.cancelRequests(peerId);
     const cancelled = this.sql.exec<Pending>(
       "DELETE FROM requests WHERE guest = ? RETURNING *", peerId,
     ).toArray();
@@ -229,6 +249,13 @@ export class Lobby extends DurableObject<Env> {
       this.join(ws, message.code, message.deviceName, now);
     } else if (message.type === "host.decision") {
       this.decide(ws, message.requestId, message.accept, now);
+    } else if (message.type === "signal") {
+      const { sessionId, payload } = message;
+      const other = this.sessionPeer(sender.peerId, sessionId);
+      if (other) this.send(other, { type: "signal", sessionId, payload });
+      else this.send(sender.peerId, error("bad_request"));
+    } else if (message.type === "session.leave") {
+      this.leave(sender.peerId, message.sessionId, "left");
     } else {
       this.send(sender.peerId, error("bad_request"));
     }
