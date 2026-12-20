@@ -12,7 +12,11 @@ use collab_core::{
 use control::{Control, Worker};
 use input::protocol::Notice as InputNotice;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use transport::{Host, StreamNotice};
@@ -152,6 +156,28 @@ async fn offer(settings: &Config, tx: &UnboundedSender<Event>) -> anyhow::Result
     }
 }
 
+fn notice_failure_event(notice: &InputNotice) -> Option<Event> {
+    match notice {
+        InputNotice::Blocked { .. } => None,
+        InputNotice::Control { .. } => Some(Event::IceFailed),
+    }
+}
+
+#[derive(Default)]
+struct BlockedErrorLog(HashMap<String, Instant>);
+
+impl BlockedErrorLog {
+    fn should_log(&mut self, error: &str, now: Instant) -> bool {
+        self.0
+            .retain(|_, at| now.duration_since(*at) < Duration::from_secs(10));
+        if self.0.contains_key(error) {
+            return false;
+        }
+        self.0.insert(error.to_owned(), now);
+        true
+    }
+}
+
 async fn bridge(
     settings: Config,
     tx: UnboundedSender<Event>,
@@ -165,6 +191,7 @@ async fn bridge(
     let mut pipeline = None;
     let (feedback, mut input_notices) = unbounded_channel();
     let mut worker: Option<Worker> = None;
+    let mut blocked_errors = BlockedErrorLog::default();
     let mut shortcut = None;
     let mut current = State::Idle;
     let mut encoder = None;
@@ -238,7 +265,17 @@ async fn bridge(
                         }
                         InputNotice::Blocked{reason}=>host.input_blocked(reason).await,
                     };
-                    if let Err(e)=result{eprintln!("Input notification failed: {e:#}");let _=tx.send(Event::IceFailed);}
+                    if let Err(e) = result {
+                        if let Some(event) = notice_failure_event(&notice) {
+                            eprintln!("Control notification failed: {e:#}");
+                            let _ = tx.send(event);
+                        } else {
+                            let error = format!("{e:#}");
+                            if blocked_errors.should_log(&error, Instant::now()) {
+                                eprintln!("input.blocked notification failed: {error}");
+                            }
+                        }
+                    }
                 }
             }
             Some(update)=updates.recv()=>match update {
@@ -300,6 +337,35 @@ fn main() {
 mod tests {
     use super::*;
     use collab_core::session::Peer;
+
+    #[test]
+    fn blocked_notification_failure_keeps_session_open() {
+        let notice = InputNotice::Blocked {
+            reason: input::protocol::Reason::Nonclient,
+        };
+        assert_eq!(notice_failure_event(&notice), None);
+    }
+
+    #[test]
+    fn control_notification_failure_ends_session() {
+        for enabled in [true, false] {
+            assert_eq!(
+                notice_failure_event(&InputNotice::Control { enabled }),
+                Some(Event::IceFailed)
+            );
+        }
+    }
+
+    #[test]
+    fn blocked_errors_are_logged_once_per_error_every_ten_seconds() {
+        let mut errors = BlockedErrorLog::default();
+        let now = Instant::now();
+        assert!(errors.should_log("closed", now));
+        assert!(errors.should_log("timeout", now + Duration::from_secs(1)));
+        assert!(!errors.should_log("closed", now + Duration::from_millis(9999)));
+        assert!(errors.should_log("closed", now + Duration::from_secs(10)));
+        assert!(!errors.should_log("timeout", now + Duration::from_secs(10)));
+    }
 
     #[tokio::test]
     async fn commands_and_notices() {
