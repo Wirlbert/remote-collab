@@ -149,3 +149,5 @@ pub fn primary(gpu: Device) -> Result<Box<dyn crate::FrameSource>> {
 }
 mod scale;
 pub use scale::{Scaler, output_size};
+mod hardware;
+pub use hardware::AdaptiveEncoder;

@@ -26,7 +26,7 @@
 - [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]（待手動驗證：以 --source dxgi 擷取動態畫面，切換解析度後檢查 PNG、游標及持續更新）
 - [ ] 4.4 實作 D3D11 VideoProcessor 縮放與 BGRA→NV12（>1920×1080 等比縮小、寬高取偶數）；驗證：單元測試計算輸出尺寸（2560×1440→1920×1080、3440×1440→1920×802）；`grab` 範例加 `--scale` 輸出 NV12 轉回的 PNG 目視正確 [手動驗證]（待手動驗證：執行 grab --scale，檢查高解析度畫面比例、顏色與四角完整性）
 - [x] 4.5 實作 openh264 軟體編碼器（staging 讀回、I420、強制關鍵影格）；驗證：`cargo test -p capture openh264` 以合成畫面編碼，確認輸出為 Annex-B、首幀與 `request_keyframe()` 後為 IDR
-- [ ] 4.6 實作 Media Foundation 硬體 H.264 MFT（非同步事件、DXGI device manager、低延遲 CBR 8 Mbps、Constrained Baseline、強制 IDR）與失敗自動降級為 openh264；驗證：`cargo run -p capture --example encode -- --seconds 5 --out target/out.h264` 印出 `EncoderKind`，`ffprobe target/out.h264` 可解析 [手動驗證]
+- [ ] 4.6 實作 Media Foundation 硬體 H.264 MFT（非同步事件、DXGI device manager、低延遲 CBR 8 Mbps、Constrained Baseline、強制 IDR）與失敗自動降級為 openh264；驗證：`cargo run -p capture --example encode -- --seconds 5 --out target/out.h264` 印出 `EncoderKind`，`ffprobe target/out.h264` 可解析 [手動驗證]（待手動驗證：執行 encode 範例與 ffprobe，記錄編碼器、解析度及可解碼性，再加 --force-software-encoder 複測）
 
 ## 5. WebRTC 傳輸（crates/transport）
 
