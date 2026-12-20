@@ -7,7 +7,7 @@
 
 ## 2. 協定實作（Durable Object Lobby）
 
-- [ ] 2.1 `src/protocol.ts`：協定 v1 全部訊息型別、解析與型別守衛、錯誤代碼，與 `crates/core/src/protocol.rs` 的 JSON 形狀一致；未知 `v` → `unsupported_version` 並以 1008 關閉；驗證：Vitest 以從 Rust `Message::encode()` 產出的 JSON 樣本（存成 `test/fixtures/*.json`）做解析往返測試
+- [x] 2.1 `src/protocol.ts`：協定 v1 全部訊息型別、解析與型別守衛、錯誤代碼，與 `crates/core/src/protocol.rs` 的 JSON 形狀一致；未知 `v` → `unsupported_version` 並以 1008 關閉；驗證：Vitest 以從 Rust `Message::encode()` 產出的 JSON 樣本（存成 `test/fixtures/*.json`）做解析往返測試
 - [ ] 2.2 `Lobby` 的 SQLite 表、WebSocket Hibernation 接線（`acceptWebSocket`、attachment）、`host.register`（6 位數碼、碰撞重抽、10 分鐘過期）與 alarm 排程/過期掃描；驗證：Vitest 測試註冊取得碼、`runDurableObjectAlarm` 推進後 Host 收到 `code_expired`、DO 重新建構（模擬休眠）後碼仍有效
 - [ ] 2.3 `guest.join` / `join.request` / `host.decision` / 35 秒保底逾時 / 等待中 Guest 斷線送 `join.cancelled` / 5 次錯誤鎖碼 / 每 IP 每分鐘 10 次無效碼限流；驗證：Vitest 覆蓋允許、拒絕、逾時、取消不計次、鎖碼、限流各情境
 - [ ] 2.4 `signal` 轉送、`session.leave`、斷線時 `peer.left{reason:"disconnected"}`、Host 斷線清除碼與請求；驗證：Vitest 雙用戶端轉送 offer/answer/candidate 與兩種離開路徑
