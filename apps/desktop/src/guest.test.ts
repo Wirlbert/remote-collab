@@ -82,6 +82,37 @@ test("Guest waits for UserLeft before sending bye and closing the connection", a
   expect(vi.getTimerCount()).toBe(0)
 })
 
+test("only an open input channel with an active grant sends input", async () => {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  ui.update({ status: "Connected" })
+  const input = { label: "input", readyState: "open", send: vi.fn() }
+  const channel = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel: input })
+  pc.ondatachannel({ channel })
+  const status = document.getElementById("status")!
+  const video = document.querySelector("video")!
+  expect(status.textContent).toContain("僅觀看")
+  window.dispatchEvent(new Event("blur"))
+  expect(input.send).not.toHaveBeenCalled()
+  const grant = (enabled: boolean) => channel.onmessage({ data: JSON.stringify({ t: "control", enabled }) })
+  grant(true)
+  expect(status.textContent).toContain("可以操作")
+  expect(video.style.pointerEvents).toBe("auto")
+  window.dispatchEvent(new Event("blur"))
+  expect(input.send).toHaveBeenCalledExactlyOnceWith('{"v":1,"t":"release"}')
+  grant(false)
+  expect(video.style.pointerEvents).toBe("none")
+  expect(status.textContent).toContain("僅觀看")
+  window.dispatchEvent(new Event("blur"))
+  expect(input.send).toHaveBeenCalledOnce()
+  ui.update({ status: "Ended" })
+})
+
 test("Guest failure messages", () => {
   const ui = mount(document.body, vi.fn())
   document.getElementById("watch")!.click()

@@ -1,3 +1,4 @@
+import { capturePointer } from "./pointer"
 import type { Command } from "./app"
 
 type Offer = { kind: "offer"; sdp: string }
@@ -11,7 +12,30 @@ export class Viewer {
   private heartbeat?: number
   private servers: string[] = []
 
-  constructor(private video: HTMLVideoElement, private send: Command) {}
+  private input?: RTCDataChannel
+  private allowed = false
+  private capture?: AbortController
+
+  constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void) {}
+
+  get controlling() { return !!this.capture }
+
+  private syncInput() {
+    const channel = this.input
+    if (this.allowed && channel?.readyState === "open") {
+      if (this.capture) return
+      this.capture = new AbortController()
+      const { signal } = this.capture
+      capturePointer(this.video, message => {
+        if (!signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
+      }, signal)
+    } else {
+      this.capture?.abort()
+      this.capture = undefined
+    }
+    this.video.style.pointerEvents = this.controlling ? "auto" : "none"
+    this.status(this.controlling)
+  }
 
   start(servers: string[]) {
     this.close()
@@ -52,13 +76,35 @@ export class Viewer {
       this.video.srcObject = event.streams[0] ?? new MediaStream([event.track])
     }
     pc.ondatachannel = ({ channel }) => {
-      if (pc !== this.pc || channel.label !== "control") return channel.close()
+      if (pc !== this.pc) return channel.close()
+      if (channel.label === "input" && !this.input) {
+        this.input = channel
+        channel.onopen = channel.onclose = () => { if (pc === this.pc) this.syncInput() }
+        this.syncInput()
+        return
+      }
+      if (channel.label !== "control" || this.channel) return channel.close()
       this.channel = channel
       this.heartbeat = window.setInterval(() => {
         if (channel.readyState === "open") channel.send('{"t":"ping"}')
       }, 2000)
-      channel.onmessage = e => { if (e.data === '{"t":"bye"}') report("bye") }
-      channel.onclose = () => report("bye")
+      const ended = () => {
+        if (pc !== this.pc) return
+        this.allowed = false
+        this.syncInput()
+        report("bye")
+      }
+      channel.onmessage = e => {
+        if (pc !== this.pc || typeof e.data !== "string") return
+        let notice
+        try { notice = JSON.parse(e.data) } catch { return }
+        if (notice?.t === "bye") ended()
+        if (notice?.t === "control" && typeof notice.enabled === "boolean") {
+          this.allowed = notice.enabled
+          this.syncInput()
+        }
+      }
+      channel.onclose = ended
     }
     pc.addTransceiver("video", { direction: "recvonly" })
     await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
@@ -72,6 +118,9 @@ export class Viewer {
   close() {
     const pc = this.pc
     this.pc = undefined
+    this.allowed = false
+    this.input = undefined
+    this.syncInput()
     window.clearInterval(this.heartbeat)
     if (this.channel?.readyState === "open") this.channel.send('{"t":"bye"}')
     this.channel = undefined

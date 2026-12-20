@@ -101,7 +101,11 @@ export function mount(root: HTMLElement, invoke: Command) {
   const settings = settingsPage(root, invoke, error)
   let watching = false
   const video = root.querySelector("video")!
-  const viewer = new Viewer(video, send)
+  function guestStatus(enabled: boolean) {
+    if (watching && !video.hidden)
+      el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
+  }
+  const viewer = new Viewer(video, send, guestStatus)
   const showMode = (guest: boolean) => {
     if (active) return
     watching = guest
@@ -192,6 +196,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       el("join").hidden = active
       el("leave").hidden = !active
       video.hidden = !sharing
+      guestStatus(viewer.controlling)
       root.classList.toggle("playing", sharing)
       if (state.status === "Connecting") viewer.start(state.stun_servers ?? [])
       if (!active) viewer.close()
