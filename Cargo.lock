@@ -927,6 +927,7 @@ dependencies = [
  "anyhow",
  "capture",
  "core",
+ "input",
  "serde_json",
  "tauri",
  "tauri-build",

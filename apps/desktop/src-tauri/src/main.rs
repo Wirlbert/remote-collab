@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod control;
 use capture::EncoderKind;
 use collab_core::{
     client::{self, Notice},
@@ -7,6 +8,8 @@ use collab_core::{
     protocol::Payload,
     session::{Event, State},
 };
+use control::{Control, Worker};
+use input::protocol::Notice as InputNotice;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,17 +19,16 @@ use transport::{Host, StreamNotice};
 type CommandResult<T = ()> = Result<T, String>;
 
 #[derive(Default)]
-struct Session(Mutex<Option<UnboundedSender<Event>>>);
+struct Session(Mutex<Option<(UnboundedSender<Event>, Control)>>);
 
 impl Session {
     fn send(&self, event: Event) -> CommandResult {
-        self.0
-            .lock()
-            .unwrap()
-            .as_ref()
-            .ok_or("尚未開啟會話")?
-            .send(event)
-            .map_err(|_| "會話已結束".into())
+        let slot = self.0.lock().unwrap();
+        let (tx, control) = slot.as_ref().ok_or("尚未開啟會話")?;
+        if matches!(event, Event::Leave) {
+            control.disconnect();
+        }
+        tx.send(event).map_err(|_| "會話已結束".into())
     }
 }
 
@@ -48,10 +50,11 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
     let (tx, rx) = unbounded_channel();
     let session = app.state::<Session>();
     let mut slot = session.0.lock().unwrap();
-    if slot.as_ref().is_some_and(|tx| !tx.is_closed()) {
+    if slot.as_ref().is_some_and(|(tx, _)| !tx.is_closed()) {
         return Err("請先中斷目前會話".into());
     }
-    *slot = Some(tx.clone());
+    let control = Control::default();
+    *slot = Some((tx.clone(), control.clone()));
     drop(slot);
     let (out, notices) = unbounded_channel();
     let url = settings.signaling_url.clone();
@@ -59,7 +62,7 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
         client::run(&url, start, rx, out).await;
     });
     tauri::async_runtime::spawn(async move {
-        bridge(settings, tx, notices, move |name, payload| {
+        bridge(settings, tx, notices, control, move |name, payload| {
             let _ = app.emit(name, payload);
         })
         .await;
@@ -67,6 +70,17 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
     Ok(())
 }
 
+#[tauri::command]
+fn set_control(session: tauri::State<'_, Session>, enabled: bool) -> CommandResult {
+    session
+        .0
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or("尚未開啟會話")?
+        .1
+        .set(enabled)
+}
 #[tauri::command]
 fn start_sharing(app: AppHandle) -> CommandResult {
     begin(app, None)
@@ -134,11 +148,14 @@ async fn bridge(
     settings: Config,
     tx: UnboundedSender<Event>,
     mut notices: UnboundedReceiver<Notice>,
+    control: Control,
     emit: impl Fn(&str, Value),
 ) {
     let (media, mut updates) = unbounded_channel();
     let mut host: Option<Host> = None;
     let mut pipeline = None;
+    let (feedback, mut input_notices) = unbounded_channel();
+    let mut worker: Option<Worker> = None;
     let mut current = State::Idle;
     let mut encoder = None;
     let publish = |state: &State, kind: Option<EncoderKind>| {
@@ -156,7 +173,15 @@ async fn bridge(
             biased;
             notice=notices.recv()=>match notice {
                 Some(Notice::State(state))=>{
-                    if matches!(state,State::Ended{..}) {drop(pipeline.take());}
+                    if matches!(state,State::Ended{..}) {
+                        control.disconnect();
+                        drop(worker.take());
+                        drop(pipeline.take());
+                    } else if matches!(state,State::Connected{..}) && !matches!(current,State::Connected{..})
+                        && let Some(worker)=&worker {
+                        worker.connect(&control);
+                        emit("session://control",json!({"enabled":false}));
+                    }
                     publish(&state,encoder);
                     if let State::AwaitingConsent{guest_name,request_id,..}=&state {
                         emit("session://consent-request",json!({"guestName":guest_name,"requestId":request_id}));
@@ -165,7 +190,10 @@ async fn bridge(
                 }
                 Some(Notice::Connect(peer)) if peer.host=>{
                     match offer(&settings,&tx).await{
-                        Ok(pc)=>host=Some(pc),
+                        Ok(pc)=>{
+                            worker=Some(Worker::attach(&pc,feedback.clone()));
+                            host=Some(pc);
+                        },
                         Err(e)=>{eprintln!("Offer failed: {e:#}");let _=tx.send(Event::IceFailed);}
                     }
                 }
@@ -188,14 +216,30 @@ async fn bridge(
                 }
                 Some(Notice::Close)|None=>break,
             },
+            Some(notice)=input_notices.recv(), if worker.is_some()=>{
+                if let Some(host)=&host{
+                    let result=match notice{
+                        InputNotice::Control{enabled}=>{
+                            emit("session://control",json!({"enabled":enabled}));
+                            host.set_control(enabled).await
+                        }
+                        InputNotice::Blocked{reason}=>host.input_blocked(reason).await,
+                    };
+                    if let Err(e)=result{eprintln!("Input notification failed: {e:#}");let _=tx.send(Event::IceFailed);}
+                }
+            }
             Some(update)=updates.recv()=>match update {
                 StreamNotice::Encoder(kind)=>{encoder=Some(kind);publish(&current,encoder);}
                 StreamNotice::Failed(e)=>{eprintln!("Capture failed: {e}");let _=tx.send(Event::IceFailed);}
             }
         }
     }
+    control.disconnect();
+    drop(worker);
     drop(pipeline);
     if let Some(host) = host {
+        emit("session://control", json!({"enabled":false}));
+        let _ = host.set_control(false).await;
         host.close().await;
     }
 }
@@ -216,6 +260,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
+            set_control,
             start_sharing,
             stop_sharing,
             join,
@@ -244,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn commands_and_notices() {
         let (tx, mut rx) = unbounded_channel();
-        let session = Session(Mutex::new(Some(tx.clone())));
+        let session = Session(Mutex::new(Some((tx.clone(), Control::default()))));
         for event in [
             Event::Consent(Default::default(), true),
             Event::Local(Payload::Answer {
@@ -281,9 +326,13 @@ mod tests {
         .unwrap();
         out.send(Notice::Close).unwrap();
         let events = Mutex::new(Vec::new());
-        bridge(Config::default(), tx, notices, |name, data| {
-            events.lock().unwrap().push((name.to_owned(), data))
-        })
+        bridge(
+            Config::default(),
+            tx,
+            notices,
+            Control::default(),
+            |name, data| events.lock().unwrap().push((name.to_owned(), data)),
+        )
         .await;
         let log = events.into_inner().unwrap();
         assert_eq!(log[0].1["status"], "AwaitingConsent");
