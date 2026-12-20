@@ -1,0 +1,184 @@
+use crate::{
+    injector::*,
+    protocol::{Button, Key, Reason, Shortcut},
+};
+use std::time::Duration;
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ScreenToClient,
+    },
+    System::SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON},
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        Input::KeyboardAndMouse::GetDoubleClickTime,
+        WindowsAndMessaging::*,
+    },
+};
+
+pub struct WindowsDesktop;
+
+fn hwnd(w: Win) -> HWND {
+    HWND(w as *mut _)
+}
+fn packed((x, y): Point) -> isize {
+    (x as u16 as isize) | ((y as u16 as isize) << 16)
+}
+
+fn post(w: Win, msg: u32, wp: usize, lp: isize) -> Posted {
+    if w == 0 {
+        return Err(Reason::NoTarget);
+    }
+    // SAFETY: Only scalar message payloads are queued. No borrowed pointers cross threads.
+    unsafe { PostMessageW(Some(hwnd(w)), msg, WPARAM(wp), LPARAM(lp)) }
+        .map_err(|_| Reason::NoTarget)
+}
+impl WindowsDesktop {
+    pub fn on_injection_thread() -> Self {
+        // SAFETY: This sets the DPI context only on the calling injection thread.
+        if unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+            .0
+            .is_null()
+        {
+            eprintln!("Unable to set per-monitor DPI context on input thread");
+        }
+        Self
+    }
+}
+impl Desktop for WindowsDesktop {
+    fn monitor_rect(&self) -> Option<Rect> {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: info is initialized with the documented size and writable for the call.
+        unsafe {
+            let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            if !GetMonitorInfoW(screen, &mut info).as_bool() {
+                return None;
+            }
+        }
+        let r = info.rcMonitor;
+        Some(Rect {
+            origin: (r.left, r.top),
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        })
+    }
+    fn window_at(&self, (x, y): Point) -> Option<Win> {
+        // SAFETY: The point is passed by value. A null result is not a valid target.
+        let w = unsafe { WindowFromPoint(POINT { x, y }) }.0 as Win;
+        (w != 0).then_some(w)
+    }
+    fn root(&self, w: Win) -> Win {
+        // SAFETY: Win32 validates this opaque window handle.
+        unsafe { GetAncestor(hwnd(w), GA_ROOT) }.0 as Win
+    }
+    fn is_window(&self, w: Win) -> bool {
+        // SAFETY: This query accepts stale window handles.
+        unsafe { IsWindow(Some(hwnd(w))) }.as_bool()
+    }
+    fn classify(&mut self, _: Win, policy: &Policy) -> Posted {
+        if policy.block_own_process {
+            Err(Reason::OwnWindow)
+        } else {
+            Ok(())
+        }
+    }
+    fn hit_test(&self, w: Win, p: Point) -> Hit {
+        let mut hit = 0;
+        // SAFETY: WM_NCHITTEST takes packed coordinates; hit lives until this synchronous call returns.
+        let result = unsafe {
+            SendMessageTimeoutW(
+                hwnd(w),
+                WM_NCHITTEST,
+                WPARAM(0),
+                LPARAM(packed(p)),
+                SMTO_ABORTIFHUNG,
+                100,
+                Some(&mut hit),
+            )
+        };
+        if result.0 == 0 {
+            return Hit::Client;
+        }
+        match hit as u32 {
+            HTCLIENT => Hit::Client,
+            HTCLOSE => Hit::Close,
+            HTMINBUTTON => Hit::Minimize,
+            HTCAPTION => Hit::Caption,
+            HTLEFT..=HTBOTTOMRIGHT | HTMAXBUTTON => Hit::Unsupported,
+            _ => Hit::Ignore,
+        }
+    }
+    fn double_click_policy(&self, w: Win) -> Option<(Duration, Point)> {
+        // SAFETY: Class style and system metric queries return values, not borrowed memory.
+        unsafe {
+            if GetClassLongPtrW(hwnd(w), GCL_STYLE) & CS_DBLCLKS.0 as usize == 0 {
+                return None;
+            }
+            Some((
+                Duration::from_millis(GetDoubleClickTime().into()),
+                (
+                    GetSystemMetrics(SM_CXDOUBLECLK),
+                    GetSystemMetrics(SM_CYDOUBLECLK),
+                ),
+            ))
+        }
+    }
+    fn post_mouse(&mut self, w: Win, p: Point, event: Mouse, held: &[Button]) -> Posted {
+        use Button::*;
+        let flags = held.iter().fold(0, |flags, b| {
+            flags
+                | match b {
+                    Left => MK_LBUTTON,
+                    Middle => MK_MBUTTON,
+                    Right => MK_RBUTTON,
+                }
+                .0 as usize
+        });
+        let msg = match event {
+            Mouse::Wheel(dx, dy) => {
+                for (msg, delta) in [(WM_MOUSEWHEEL, dy), (WM_MOUSEHWHEEL, dx)] {
+                    if delta != 0 {
+                        post(w, msg, flags | ((delta as u16 as usize) << 16), packed(p))?
+                    }
+                }
+                return Ok(());
+            }
+            Mouse::Move => WM_MOUSEMOVE,
+            Mouse::Down(Left) => WM_LBUTTONDOWN,
+            Mouse::Down(Middle) => WM_MBUTTONDOWN,
+            Mouse::Down(Right) => WM_RBUTTONDOWN,
+            Mouse::Double(Left) => WM_LBUTTONDBLCLK,
+            Mouse::Double(Middle) => WM_MBUTTONDBLCLK,
+            Mouse::Double(Right) => WM_RBUTTONDBLCLK,
+            Mouse::Up(Left) => WM_LBUTTONUP,
+            Mouse::Up(Middle) => WM_MBUTTONUP,
+            Mouse::Up(Right) => WM_RBUTTONUP,
+        };
+        let mut client = POINT { x: p.0, y: p.1 };
+        // SAFETY: client is a writable stack point containing physical screen coordinates.
+        if !unsafe { ScreenToClient(hwnd(w), &mut client) }.as_bool() {
+            return Err(Reason::NoTarget);
+        }
+        post(w, msg, flags, packed((client.x, client.y)))
+    }
+    fn system_command(&mut self, w: Win, hit: Hit) -> Posted {
+        let command = match hit {
+            Hit::Close => SC_CLOSE,
+            Hit::Minimize => SC_MINIMIZE,
+            _ => return Err(Reason::Nonclient),
+        };
+        post(w, WM_SYSCOMMAND, command as usize, 0)
+    }
+    fn post_char(&mut self, _: Win, _: char) -> Posted {
+        Err(Reason::NoTarget)
+    }
+    fn post_key(&mut self, _: Win, _: Key, _: bool) -> Posted {
+        Err(Reason::NoTarget)
+    }
+    fn edit_command(&mut self, _: Win, _: Shortcut) -> Posted {
+        Err(Reason::NoTarget)
+    }
+}

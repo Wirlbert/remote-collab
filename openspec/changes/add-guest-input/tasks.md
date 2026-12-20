@@ -7,7 +7,7 @@
 
 ## 2. Win32 實作
 
-- [ ] 2.1 `platform` 模組的滑鼠與座標部分：`monitor_rect`、`window_at`、`root`、`hit_test`（`SendMessageTimeoutW` 100ms）、`post_mouse`、滾輪、`system_command`、雙擊參數、注入執行緒的 `SetThreadDpiAwarenessContext`；所有 `unsafe` 附 `// SAFETY:`；驗證：`cargo test -p input --test win_mouse`：建立以 `SW_SHOWNOACTIVATE` 顯示的測試視窗（`Policy { block_own_process: false }`），注入點擊與拖曳後確認視窗程序收到正確的 client 座標與 `MK_*`，且注入前後 `GetCursorPos`、`GetForegroundWindow` 不變
+- [x] 2.1 `platform` 模組的滑鼠與座標部分：`monitor_rect`、`window_at`、`root`、`hit_test`（`SendMessageTimeoutW` 100ms）、`post_mouse`、滾輪、`system_command`、雙擊參數、注入執行緒的 `SetThreadDpiAwarenessContext`；所有 `unsafe` 附 `// SAFETY:`；驗證：`cargo test -p input --test win_mouse`：建立以 `SW_SHOWNOACTIVATE` 顯示的測試視窗（`Policy { block_own_process: false }`），注入點擊與拖曳後確認視窗程序收到正確的 client 座標與 `MK_*`，且注入前後 `GetCursorPos`、`GetForegroundWindow` 不變
 - [ ] 2.2 `platform` 模組的鍵盤部分：`post_char`（UTF-16、`\n`→`\r`）、`post_key`（白名單 VK、掃描碼、延伸鍵旗標）、`edit_command`（`Edit`/`RichEdit*` 的 `WM_COPY`/`WM_CUT`/`WM_PASTE`/`EM_SETSEL`/`WM_UNDO`，其他類別退回 Ctrl 組合）；驗證：`cargo test -p input --test win_keyboard`：對不在前景的 `EDIT` 子視窗注入 `text("你好abc")`、`Backspace`、`selectAll` + `text("x")`，`GetWindowTextW` 依序為 `你好abc`→`你好ab`→`x`，且前景視窗與游標不變
 - [ ] 2.3 `platform` 模組的目標分類（design D5：本行程、UWP 類別名單、完整性等級比較、`ERROR_ACCESS_DENIED` 保底、2 秒快取）與禁用 API 掃描測試；驗證：`cargo test -p input --test win_classify`（本行程測試視窗在 `block_own_process: true` 時被擋下並回報 `own-window`；完整性比較邏輯以純函式單元測試覆蓋高/同/低三種情況）與 `cargo test -p input forbidden_apis`（掃描 `crates/input/src/**/*.rs`，出現 design D3 列出的任何禁用識別字即失敗）
 
