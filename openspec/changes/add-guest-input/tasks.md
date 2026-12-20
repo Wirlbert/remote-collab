@@ -19,7 +19,7 @@
 
 ## 4. 前端
 
-- [ ] 4.1 Host UI（design D8）：已連線時顯示「允許對方操作」開關（預設關）與「隨時按 Ctrl+Alt+F12 收回」說明、狀態列「對方可以操作」、監聽 `session://control` 同步、快捷鍵無法使用的提示；把 `app.ts` 中「對方只能觀看，無法操作」等文字改為符合新行為；驗證：Vitest 測試開關呼叫 `set_control`、收到 `session://control {enabled:false}` 時開關關閉、未連線時不顯示開關
+- [x] 4.1 Host UI（design D8）：已連線時顯示「允許對方操作」開關（預設關）與「隨時按 Ctrl+Alt+F12 收回」說明、狀態列「對方可以操作」、監聽 `session://control` 同步、快捷鍵無法使用的提示；把 `app.ts` 中「對方只能觀看，無法操作」等文字改為符合新行為；驗證：Vitest 測試開關呼叫 `set_control`、收到 `session://control {enabled:false}` 時開關關閉、未連線時不顯示開關
 - [ ] 4.2 Guest 滑鼠（design D7）：接受 `input` 通道、依 `control` 訊息切換「可以操作/僅觀看」與 `pointer-events`、`object-fit: contain` 影像矩形換算（黑邊不送）、`pointerdown/up/move`（`setPointerCapture`、rAF 合併）、`contextmenu` 阻擋、滾輪換算、`blur`/`visibilitychange` 送 `release`；驗證：Vitest 測試 16:9 影像在 4:3 視窗中的座標換算與黑邊判定、移動合併、滾輪三種 `deltaMode` 換算、未獲允許時不送任何訊息、失焦送 `release`
 - [ ] 4.3 Guest 鍵盤與提示（design D7）：透明 `<textarea>`、`compositionend`/`input` 送 `text`、白名單 `key`、`Ctrl/Meta` + C/X/V/A/Z 送 `shortcut`、組字中不送、第一次快捷鍵提示、`input.blocked` 五種原因的提示與 3 秒節流；驗證：Vitest 測試組字過程只在 `compositionend` 送出一次「你好」、`Backspace` 送 `key` 且 `preventDefault`、`Ctrl+C` 送 `shortcut:copy`、一般字母不重複送、同原因 3 秒內只顯示一次
 

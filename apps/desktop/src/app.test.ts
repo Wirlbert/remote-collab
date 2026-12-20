@@ -3,6 +3,38 @@ import { mount } from "./app"
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
+test("Host switch follows backend authorization and resets between sessions", () => {
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, invoke)
+  const panel = document.getElementById("permissions")!
+  const toggle = document.querySelector<HTMLInputElement>("#control")!
+  expect(panel.hidden).toBe(true)
+  ui.update({ status: "Connecting" })
+  expect(panel.hidden).toBe(true)
+  ui.shortcut(false)
+  const connected = { status: "Connected" as const, peer: { host: true, name: "B" } }
+  ui.update(connected)
+  expect(panel.hidden).toBe(false)
+  expect(panel.textContent).toContain("收回快捷鍵無法使用")
+  expect(toggle.checked).toBe(false)
+  toggle.click()
+  expect(invoke).toHaveBeenCalledWith("set_control", { enabled: true })
+  ui.control(true)
+  ui.update({ ...connected, encoder: "軟體編碼" })
+  expect(toggle.checked).toBe(true)
+  expect(document.getElementById("status")!.textContent).toContain("對方可以操作")
+  toggle.click()
+  expect(invoke).toHaveBeenLastCalledWith("set_control", { enabled: false })
+  ui.control(false)
+  expect(toggle.checked).toBe(false)
+  ui.control(true)
+  ui.update({ status: "Ended" })
+  expect(panel.hidden).toBe(true)
+  ui.update(connected)
+  expect(toggle.checked).toBe(false)
+  expect(panel.textContent).toContain("隨時按 Ctrl+Alt+F12 收回")
+})
+
 test("Host states, name, encoding and disconnection", () => {
   const invoke = vi.fn().mockResolvedValue(undefined)
   const ui = mount(document.body, invoke)

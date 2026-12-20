@@ -20,7 +20,7 @@ test("queues early candidates, answers recvonly and reports local ICE", async ()
   const send = vi.fn().mockResolvedValue(undefined)
   const ui = mount(document.body, send)
   document.getElementById("watch")!.click()
-  const input = document.querySelector("input")!
+  const input = document.querySelector<HTMLInputElement>("#pair")!
   input.value = "001234"
   document.querySelector("form")!.requestSubmit()
   expect(send).toHaveBeenCalledWith("join", { code: "001234" })

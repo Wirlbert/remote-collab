@@ -44,6 +44,14 @@ dialog h2 { font-size: 22px }
 .playing #leave { margin: 6px 16px 6px 0; padding: 5px 18px }
 video { grid-column: 1 / -1; grid-row: 2; background: black; width: 100%; height: calc(100dvh - 140px); object-fit: contain; object-position: center; pointer-events: none }
 
+.connected .display { display: none }
+#permissions { margin: 18px auto 0; width: fit-content; padding: 12px 22px; background: #f2f6f5; border-radius: 12px }
+#permissions label { display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; cursor: pointer }
+#control { appearance: none; width: 42px; height: 24px; border-radius: 16px; background: #637773; padding: 3px; margin: 0; cursor: pointer }
+#control::before { content: ""; display: block; background: white; width: 18px; height: 18px; border-radius: 50% }
+#control:checked { background: #05665d }
+#control:checked::before { transform: translateX(18px) }
+#shortcut { margin: 5px 0 0; font-size: 14px }
 #settings { margin-left: auto }
 #settings-form label { display: block; margin-top: 14px; font-weight: 600 }
 #settings-form input, #settings-form textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid #98b5b1; border-radius: 7px; margin-top: 4px; color: inherit; font-weight: normal }

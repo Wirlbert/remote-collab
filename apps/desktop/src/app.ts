@@ -63,6 +63,10 @@ export function mount(root: HTMLElement, invoke: Command) {
         <output id="code" aria-label="配對碼"></output>
         <strong id="sharing" hidden>正在分享畫面</strong>
         <p id="encoder"></p>
+        <div id="permissions" hidden>
+          <label><input type="checkbox" role="switch" id="control" aria-describedby="shortcut">允許對方操作</label>
+          <p id="shortcut"></p>
+        </div>
         <button id="action" class="primary"></button>
       </article>
       <article id="viewer" hidden>
@@ -73,7 +77,7 @@ export function mount(root: HTMLElement, invoke: Command) {
           <input id="pair" placeholder="000000" type="text" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
           <button class="primary">請求連線</button>
         </form>
-        <video hidden autoplay muted playsinline aria-label="遠端唯讀畫面"></video>
+        <video hidden autoplay muted playsinline aria-label="遠端畫面"></video>
         <button class="danger" id="leave" hidden>中斷</button>
       </article>
       <p id="error" role="alert"></p>
@@ -153,11 +157,32 @@ export function mount(root: HTMLElement, invoke: Command) {
   el("deny").onclick = () => respond(false)
   dialog.oncancel = e => { e.preventDefault(); respond(false) }
   el("action").onclick = () => void send(active ? "stop_sharing" : "start_sharing")
+  const toggle = el<HTMLInputElement>("control")
+  let allowed = false
+  function control(enabled: boolean) {
+    allowed = enabled && !el("permissions").hidden
+    toggle.checked = allowed
+    if (!el("permissions").hidden)
+      el("status").textContent = allowed ? "已連線 · 對方可以操作" : "已連線 · 對方僅可觀看"
+  }
+  function shortcut(available: boolean) {
+    el("shortcut").textContent = available ? "隨時按 Ctrl+Alt+F12 收回" : "收回快捷鍵無法使用，請關閉開關收回控制。"
+    el("shortcut").classList.toggle("danger", !available)
+  }
+  toggle.onchange = async () => {
+    const enabled = toggle.checked
+    toggle.checked = allowed
+    try { await invoke("set_control", { enabled }) } catch (e) { error(e) }
+  }
   function update(state: Session) {
     active = !["Idle", "Ended"].includes(state.status)
     const sharing = state.status === "Connected"
     el("status").textContent = labels[state.status]
     el("status").classList.toggle("live", sharing)
+    el("permissions").hidden = watching || !sharing || !state.peer?.host
+    control(allowed)
+    if (!sharing) shortcut(true)
+    el("host").classList.toggle("connected", sharing && !watching)
     settings.disabled = active
     el<HTMLButtonElement>("share").disabled = active
     el<HTMLButtonElement>("watch").disabled = active
@@ -174,7 +199,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     }
     el("title").textContent = state.status === "Idle" ? "分享您的主螢幕" : labels[state.status]
     el("hint").textContent = description(state) || (state.code ? "將這組一次性配對碼告訴對方，10 分鐘內有效。" :
-      active ? "只有您允許後，對方才能觀看畫面。" : "開始後會取得一次性配對碼。對方只能觀看，無法操作。")
+      active ? "只有您允許後，對方才能觀看畫面。" : "開始後會取得一次性配對碼。連線後預設僅供觀看，您可隨時開放或收回操作權。")
     el("code").textContent = state.code ?? ""
     el("sharing").hidden = !sharing
     el("encoder").textContent = sharing ? state.encoder ?? "正在啟動編碼器" : ""
@@ -184,5 +209,5 @@ export function mount(root: HTMLElement, invoke: Command) {
     else dismiss()
   }
   update({ status: "Idle" })
-  return { update, error, remote }
+  return { update, error, remote, control, shortcut }
 }
