@@ -2,6 +2,7 @@ use super::*;
 use Button::Left;
 struct Fake {
     hit: Hit,
+    hit_tests: std::cell::Cell<usize>,
     blocked: Option<Reason>,
     double: bool,
     mouse: Vec<(Win, Mouse, Vec<Button>)>,
@@ -29,6 +30,7 @@ impl Desktop for Fake {
         self.blocked.map_or(Ok(()), Err)
     }
     fn hit_test(&self, _: Win, _: Point) -> Hit {
+        self.hit_tests.set(self.hit_tests.get() + 1);
         self.hit
     }
     fn double_click_policy(&self, _: Win) -> Option<(Duration, Point)> {
@@ -57,6 +59,7 @@ fn fixture() -> Injector<Fake> {
     Injector::new(
         Fake {
             hit: Hit::Client,
+            hit_tests: Default::default(),
             blocked: None,
             double: true,
             mouse: vec![],
@@ -82,6 +85,45 @@ fn key() -> Input {
         code: Key::Enter,
         down: true,
     }
+}
+fn wheel() -> Input {
+    Input::Wheel {
+        x: 1.,
+        y: 0.,
+        dx: 120,
+        dy: -240,
+    }
+}
+#[test]
+fn wheel_over_scrollbar_skips_hit_test() {
+    let now = Instant::now();
+    for hit in [Hit::Ignore, Hit::Unsupported] {
+        let mut i = fixture();
+        i.desktop.hit = hit;
+        assert_eq!(i.inject(wheel(), now), None);
+        assert_eq!(i.desktop.hit_tests.get(), 0);
+        assert_eq!(i.desktop.mouse, [(2, Mouse::Wheel(120, -240), vec![])]);
+    }
+}
+#[test]
+fn wheel_is_blocked_for_elevated_windows() {
+    let mut i = fixture();
+    i.desktop.blocked = Some(Reason::Elevated);
+    assert_eq!(i.inject(wheel(), Instant::now()), Some(Reason::Elevated));
+    assert!(i.desktop.mouse.is_empty());
+}
+#[test]
+fn wheel_respects_capture_and_bypasses_pending_frame_press() {
+    let mut i = fixture();
+    let now = Instant::now();
+    i.inject(button(0., true), now);
+    i.inject(wheel(), now);
+    assert_eq!(i.desktop.mouse[1], (1, Mouse::Wheel(120, -240), vec![Left]));
+    i.inject(button(0., false), now);
+    i.desktop.hit = Hit::Caption;
+    i.inject(button(0., true), now);
+    assert_eq!(i.inject(wheel(), now), None);
+    assert_eq!(i.desktop.mouse[3], (2, Mouse::Wheel(120, -240), vec![]));
 }
 #[test]
 fn drag_keys_and_revoke() {

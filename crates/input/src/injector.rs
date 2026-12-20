@@ -175,7 +175,9 @@ impl<D: Desktop> Injector<D> {
         if self.position.replace(p) == Some(p) && event == Mouse::Move {
             return Ok(());
         }
-        if let Some((w, button, hit, start)) = self.frame_press {
+        // Wheel messages use screen coordinates even over non-client areas.
+        let wheel = matches!(event, Mouse::Wheel(..));
+        if !wheel && let Some((w, button, hit, start)) = self.frame_press {
             if event == Mouse::Up(button) {
                 self.frame_press = None;
                 if matches!(hit, Hit::Close | Hit::Minimize) && self.desktop.window_at(p) == Some(w)
@@ -196,7 +198,7 @@ impl<D: Desktop> Injector<D> {
             .or_else(|| self.desktop.window_at(p))
             .ok_or(Reason::NoTarget)?;
         self.check(w)?;
-        if self.capture.is_none() {
+        if !wheel && self.capture.is_none() {
             let hit = self.desktop.hit_test(w, p);
             if hit != Hit::Client {
                 if let Mouse::Down(b) = event {

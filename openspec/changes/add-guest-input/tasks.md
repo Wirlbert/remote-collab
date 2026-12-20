@@ -32,6 +32,6 @@
 
 ## 6. 審查修正（review.md 第 1 輪 WARNING）
 
-- [ ] 6.1 滾輪不經 `WM_NCHITTEST`（design D3 第 5 點）：`crates/input/src/injector.rs` 的 `Mouse::Wheel` 直接送給 `window_at(p)`（或 capture），只做分類檢查，`hit_test` 結果為 `Ignore`/`Unsupported` 時仍送出；驗證：`injector::tests` 新增「hit = Ignore（捲軸）時滾輪仍送出且不回報 blocked」與「分類為 elevated 時滾輪被擋並回報 elevated」兩項測試
+- [x] 6.1 滾輪不經 `WM_NCHITTEST`（design D3 第 5 點）：`crates/input/src/injector.rs` 的 `Mouse::Wheel` 直接送給 `window_at(p)`（或 capture），只做分類檢查，`hit_test` 結果為 `Ignore`/`Unsupported` 時仍送出；驗證：`injector::tests` 新增「hit = Ignore（捲軸）時滾輪仍送出且不回報 blocked」與「分類為 elevated 時滾輪被擋並回報 elevated」兩項測試
 - [ ] 6.2 捲軸、選單列、系統選單的點擊回報 `nonclient`（design D3 第 3 點）：`platform/mod.rs` 的 hit test 把 `HTVSCROLL`/`HTHSCROLL`/`HTMENU`/`HTSYSMENU` 對應到 `Hit::Unsupported`（或新的 variant，行為與 `Unsupported` 相同：按下即回報 `nonclient`、不送訊息），並把 Guest 端 `nonclient` 提示文字改為 design D7 的新文字；同步更新 `docs/testing-guide.md` 已知限制與 `docs/manual-test/guest-input.md` 的預期提示；驗證：`injector::tests` 新增「按下捲軸回報 nonclient 且不送任何滑鼠訊息」測試，Vitest 更新提示文字斷言
 - [ ] 6.3 通知送不出去不等於斷線：`apps/desktop/src-tauri/src/main.rs` 中 `InputNotice::Blocked` 送出失敗時只記錄 log（同一錯誤每 10 秒最多一次），不再送 `Event::IceFailed`；`InputNotice::Control` 送出失敗維持現行處理（結束會話）。把判斷抽成可測的純函式；驗證：`cargo test -p desktop` 新增「blocked 通知失敗不結束會話」「control 通知失敗結束會話」兩項測試
