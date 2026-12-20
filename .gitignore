@@ -1,0 +1,6 @@
+/target/
+node_modules/
+dist/
+.agent-logs/
+*.pdb
+apps/desktop/src-tauri/gen/

@@ -1,0 +1,43 @@
+schema: spec-driven
+
+context: |
+  所有 OpenSpec 產出物（proposal、design、specs、tasks）一律以繁體中文撰寫；程式碼識別字、指令與 requirement 關鍵字（SHALL/MUST）維持英文。
+
+  產品：雙端遠端協作軟體。A 端（Host，被控端）分享桌面，B 端（Guest，控制端）連線觀看並操作。
+  核心目標：雙方滑鼠與鍵盤互不衝突，可以「一人做一件事」同時工作。
+
+  已定案的架構決策（變更若要推翻，須在 design.md 說明理由）：
+  - 平台：Host 與 Guest 皆只支援 Windows 10 21H2+ / Windows 11（x64）。不考慮 macOS/Linux。
+  - 技術堆疊：Rust（核心）+ Tauri 2（桌面 UI，前端 TypeScript）。Cargo workspace 單一 repo。
+  - 輸入隔離：Host 建立一個虛擬螢幕（Indirect Display Driver, IDD）專屬 Guest 使用；
+    Guest 的輸入以「視窗層級注入」送進該螢幕上的目標視窗（PostMessage/SendMessage 視窗訊息、
+    UI Automation；禁止使用 SendInput 等會影響全域游標/焦點的 API），
+    不得移動 Host 的實體游標、不得搶走 Host 前景視窗的鍵盤焦點。
+    無法以視窗注入操作的程式（部分 DirectX 遊戲、提權視窗）須明確偵測並提示，不可默默失敗。
+  - 網路：WebRTC P2P（ICE/STUN 打洞），提供自架信令伺服器（Rust，WebSocket）與 TURN 中繼備援；
+    區域網路須可在無網際網路時直連。
+  - 畫面：Windows.Graphics.Capture / DXGI Desktop Duplication 擷取，硬體編碼（H.264，優先 MF/NVENC/QSV/AMF）。
+  - 安全：連線需 Host 明確同意；所有傳輸加密（DTLS-SRTP / DataChannel）；Host 隨時可一鍵中斷並收回控制。
+
+  開發方式：Claude Code 與 ChatGPT Codex 全自動協作，規則見 repo 根目錄 AGENTS.md。
+
+rules:
+  proposal:
+    - 必須寫明 Out of scope
+    - 一個 change 聚焦一個可獨立驗證的能力，不要把多個大功能塞在一起
+  design:
+    - 涉及 Win32 / 驅動 / 編碼器 API 時，列出使用的具體 API 與失敗時的退路
+    - 涉及跨端協定時，附上訊息格式（欄位、型別、版本號）
+  tasks:
+    - 每個任務控制在單一 agent 一次執行可完成（約 1-2 小時工作量）
+    - 每個任務需附可執行的驗證方式（cargo test 名稱、指令或手動步驟）
+    - 需要實機（雙機、虛擬螢幕驅動、硬體編碼）才能驗證的任務，標註「[手動驗證]」
+
+operations:
+  apply:
+    guidance:
+      - 一次只做一個任務，完成後立即在 tasks.md 勾選並執行 cargo fmt、cargo clippy -D warnings、cargo test
+      - 不得修改 openspec/specs/ 下的主規格，只能改 change 內的 delta
+  archive:
+    guidance:
+      - 封存前確認 openspec validate 通過，並摘要封存結果

@@ -1,0 +1,54 @@
+# Tasks
+
+## 1. 專案骨架
+
+- [ ] 1.1 建立 Cargo workspace（`crates/core`、`crates/capture`、`crates/transport`、`services/signaling`、`apps/desktop/src-tauri`），設定共用 `[workspace.dependencies]`、`rust-toolchain.toml`（stable）與 `rustfmt.toml`；驗證：`cargo build --workspace` 成功
+- [ ] 1.2 以 Tauri 2 + Vite + TypeScript 建立 `apps/desktop` 前端（pnpm），加入 ESLint 與 Vitest；驗證：`pnpm -C apps/desktop lint`、`pnpm -C apps/desktop test`、`pnpm -C apps/desktop tauri build --debug` 皆成功
+- [ ] 1.3 新增 GitHub Actions（windows-latest）跑 AGENTS.md 的品質閘門與前端 lint/test；驗證：本機以 `act` 或推送分支後 workflow 綠燈（無遠端時以本機執行同樣指令替代）
+
+## 2. 協定型別與會話狀態機（crates/core）
+
+- [ ] 2.1 依 design D3 實作信令訊息型別（serde，`v` 版本欄位、`type` tag、camelCase），含未知版本的錯誤處理；驗證：`cargo test -p core protocol::` 涵蓋每種訊息的序列化往返與 `unsupported_version`
+- [ ] 2.2 依 design D4 實作 Host 與 Guest 狀態機（純函式 `(State, Event) -> (State, Vec<Effect>)`）與 `EndReason`；驗證：`cargo test -p core session::` 涵蓋 session-pairing spec 的每個 scenario（允許、拒絕、30 秒逾時、ICE 20 秒失敗、網路中斷 10 秒、雙方中斷）
+- [ ] 2.3 實作信令客戶端（tokio-tungstenite）把伺服器訊息轉為狀態機事件、執行 Effect；設定檔載入（design D7）；驗證：`cargo test -p core client::` 以 mock WebSocket 伺服器測試註冊與連線失敗（`SignalingUnreachable`）
+
+## 3. 信令伺服器（services/signaling）
+
+- [ ] 3.1 以 axum 實作 WebSocket 端點 `/ws`、Host 註冊與 6 位數配對碼（CSPRNG、不碰撞、10 分鐘過期、成功即作廢）；驗證：`cargo test -p signaling` 整合測試啟動伺服器並驗證註冊、過期（以可注入時鐘測試）
+- [ ] 3.2 實作 `guest.join` / `join.request` / `host.decision` / 35 秒保底逾時 / `signal` 轉送 / `session.leave` / `peer.left`（WebSocket 斷線時送 `reason:"disconnected"`）；驗證：整合測試以兩個客戶端跑完整流程與拒絕、逾時、斷線
+- [ ] 3.3 實作暴力嘗試防護（每碼 5 次錯誤作廢並通知 Host、每 IP 每分鐘 10 次限流），錯誤碼 3 秒內回應；驗證：整合測試覆蓋 `code_locked` 與 `invalid_code`
+- [ ] 3.4 加入 CLI 參數（`--bind 0.0.0.0:8787`）與 `services/signaling/README.md`（含區網離線部署與 wss 反向代理說明）；驗證：`cargo run -p signaling -- --bind 127.0.0.1:8787` 啟動後依 README 指令可連上
+
+## 4. 畫面擷取與編碼（crates/capture）
+
+- [ ] 4.1 定義 `FrameSource` 與 `VideoEncoder` trait、`Frame`、`EncoderKind`（design D5/D6），建立 `platform/` 模組與 D3D11 device 建立；驗證：`cargo test -p capture` 編譯與 trait 單元測試通過
+- [ ] 4.2 實作 WGC 主螢幕擷取（含游標、Win11 關閉邊框）；驗證：`cargo run -p capture --example grab -- --source wgc --frames 60 --out target/grab.png` 輸出畫面截圖並印出平均 FPS ≥ 30 [手動驗證]
+- [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]
+- [ ] 4.4 實作 D3D11 VideoProcessor 縮放與 BGRA→NV12（>1920×1080 等比縮小、寬高取偶數）；驗證：單元測試計算輸出尺寸（2560×1440→1920×1080、3440×1440→1920×802）；`grab` 範例加 `--scale` 輸出 NV12 轉回的 PNG 目視正確 [手動驗證]
+- [ ] 4.5 實作 openh264 軟體編碼器（staging 讀回、I420、強制關鍵影格）；驗證：`cargo test -p capture openh264` 以合成畫面編碼，確認輸出為 Annex-B、首幀與 `request_keyframe()` 後為 IDR
+- [ ] 4.6 實作 Media Foundation 硬體 H.264 MFT（非同步事件、DXGI device manager、低延遲 CBR 8 Mbps、Constrained Baseline、強制 IDR）與失敗自動降級為 openh264；驗證：`cargo run -p capture --example encode -- --seconds 5 --out target/out.h264` 印出 `EncoderKind`，`ffprobe target/out.h264` 可解析 [手動驗證]
+
+## 5. WebRTC 傳輸（crates/transport）
+
+- [ ] 5.1 以 webrtc-rs 建立 Host 端 PeerConnection（STUN 設定、H.264 sendonly track `42e01f`、`control` DataChannel、ICE candidate 回呼）並產生 offer；驗證：`cargo test -p transport` 檢查 offer SDP 含 H264 `profile-level-id=42e01f` 與 DataChannel
+- [ ] 5.2 擷取→編碼→track 串流管線（獨立 tokio task / 專用執行緒、30 FPS 節拍、會話結束即停止），並把 RTCP PLI/FIR 轉為 `request_keyframe()`；驗證：迴路整合測試（同行程 webrtc-rs 接收端，使用合成 FrameSource + openh264）收到 ≥ 30 幀 H.264 且送出 PLI 後 1 秒內收到 IDR
+- [ ] 5.3 `control` DataChannel 心跳（2 秒）與 `bye`，以及 ICE 狀態到狀態機事件的對應（disconnected 10 秒、failed、20 秒未連線）；驗證：迴路測試中關閉接收端，Host 2 秒內進入 `Ended(PeerLeft)`；模擬 ICE 不通時 20 秒內 `Ended(IceFailed)`
+
+## 6. 桌面程式（apps/desktop）
+
+- [ ] 6.1 Tauri 端膠水：commands（`start_sharing`、`stop_sharing`、`join(code)`、`respond_consent(accept)`、`leave`、Guest 的 `send_local_sdp` / `send_local_candidate`）與 events（`session://state`、`session://consent-request`、`webrtc://remote-sdp`、`webrtc://remote-candidate`）；驗證：`cargo test -p desktop` 以 mock 狀態機測試 command → event 對應
+- [ ] 6.2 Host UI：開始/停止分享、配對碼顯示、同意對話框（Guest 名稱、30 秒倒數）、狀態與原因、「正在分享畫面」提示、編碼方式顯示；驗證：Vitest 元件測試覆蓋各狀態的畫面文字與倒數到 0 自動拒絕
+- [ ] 6.3 Guest UI：輸入配對碼、狀態與原因、以 `RTCPeerConnection`（recvonly、`jitterBufferTarget=0`）接收並在 `<video>` 等比顯示（黑邊置中）、中斷按鈕；遠端畫面不綁定任何輸入事件轉送；驗證：Vitest 測試 SDP/candidate 事件流與錯誤訊息顯示；CSS `object-fit: contain` 經視窗縮放目視確認 [手動驗證]
+- [ ] 6.4 設定檔讀寫（design D7）與設定頁（信令位址、STUN、裝置名稱）；驗證：`cargo test -p core config::` 測試預設值與讀回；修改設定後重啟仍保留 [手動驗證]
+
+## 7. 端對端驗證
+
+- [ ] 7.1 [手動驗證] 同機雙開（Host + Guest，本機信令）完成配對、允許、看到畫面、雙方中斷；把步驟與結果寫入 `docs/manual-test/session-and-screen-share.md`
+- [ ] 7.2 [手動驗證] 雙機區域網路（拔除對外網路）連線成功；量測延遲（Host 執行毫秒時鐘網頁、以相機或截圖比對）中位數 ≤ 150 ms、FPS ≥ 30；以 clumsy 製造 5% 封包遺失 3 秒，確認 2 秒內恢復；結果寫入同一份文件
+- [ ] 7.3 [手動驗證] 跨網路（不同 NAT）連線成功與拒絕/逾時/網路中斷流程；無硬體編碼器（停用顯卡驅動或強制旗標 `--force-software-encoder`）時串流仍正常且顯示「軟體編碼」；結果寫入同一份文件
+
+## Workflow follow-up
+
+- 所有 [手動驗證] 項目確認後，由 Claude Code 執行 `/openspec-verify-change add-session-and-screen-share`，通過後 `/openspec-archive-change add-session-and-screen-share`。
+- 合併 `change/add-session-and-screen-share` 到 `main`。
+- 下一個 change：`add-virtual-display`（IDD 虛擬螢幕作為 Guest 專屬區域與擷取來源）。
