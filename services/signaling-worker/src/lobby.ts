@@ -43,6 +43,10 @@ export class Lobby extends DurableObject<Env> {
 
   fetch(request: Request): Response {
     const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    const active = this.ctx.getWebSockets().filter(
+      (ws) => ws.readyState === WebSocket.OPEN && peer(ws).ip === ip,
+    );
+    if (active.length >= 20) return new Response(null, { status: 429 });
     const [client, server] = Object.values(new WebSocketPair());
     const peerId = crypto.randomUUID();
     this.ctx.acceptWebSocket(server, [peerId]);
@@ -238,6 +242,7 @@ export class Lobby extends DurableObject<Env> {
   }
 
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    if (ws.readyState !== WebSocket.OPEN) return;
     const message = readMessage(ws, data);
     if (!message) return;
     const now = Date.now();

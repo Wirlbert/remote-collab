@@ -95,6 +95,12 @@ export function error(code: ErrorCode, message = errors[code]): Message {
 }
 
 export function readMessage(ws: WebSocket, data: string | ArrayBuffer): Message | undefined {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data).byteLength : data.byteLength;
+  if (bytes > 64 * 1024) {
+    ws.send(encode(error("bad_request")));
+    ws.close(1009);
+    return;
+  }
   const result = typeof data === "string" ? decode(data) : "bad_request";
   if (typeof result !== "string") return result;
   ws.send(encode(error(result)));
