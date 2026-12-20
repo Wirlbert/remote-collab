@@ -42,3 +42,91 @@ impl Device {
         }
     }
 }
+
+mod wgc;
+pub use wgc::Wgc;
+use windows::Win32::Graphics::Dxgi::Common::*;
+
+impl Device {
+    fn texture(
+        &self,
+        (width, height): (u32, u32),
+        format: DXGI_FORMAT,
+        staging: bool,
+    ) -> Result<ID3D11Texture2D> {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            Format: format,
+            MipLevels: 1,
+            ArraySize: 1,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: if staging {
+                D3D11_USAGE_STAGING
+            } else {
+                D3D11_USAGE_DEFAULT
+            },
+            CPUAccessFlags: if staging {
+                D3D11_CPU_ACCESS_READ.0 as u32
+            } else {
+                0
+            },
+            BindFlags: if staging {
+                0
+            } else {
+                D3D11_BIND_RENDER_TARGET.0 as u32
+            },
+            ..Default::default()
+        };
+        let mut output = None;
+        // SAFETY: The descriptor describes one non-multisampled texture with no initial data.
+        unsafe {
+            self.device
+                .CreateTexture2D(&desc, None, Some(&mut output))?;
+        }
+        output.context("texture creation returned null")
+    }
+
+    fn copy(&self, source: &ID3D11Texture2D) -> Result<ID3D11Texture2D> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: The copy has the source format, extent and sample count.
+        unsafe {
+            source.GetDesc(&mut desc);
+            let dst = self.texture((desc.Width, desc.Height), desc.Format, false)?;
+            self.context.CopyResource(&dst, source);
+            Ok(dst)
+        }
+    }
+
+    pub fn readback(&self, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: Map only the CPU-readable copy. Each row is copied within
+        // RowPitch before unmapping. No borrowed memory escapes this function.
+        unsafe {
+            texture.GetDesc(&mut desc);
+            anyhow::ensure!(
+                desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM
+                    && desc.MipLevels == 1
+                    && desc.ArraySize == 1
+                    && desc.SampleDesc.Count == 1,
+                "expected BGRA8"
+            );
+            let staging = self.texture((desc.Width, desc.Height), desc.Format, true)?;
+            self.context.CopyResource(&staging, texture);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            let stride = desc.Width as usize * 4;
+            let mut result = Vec::with_capacity(stride * desc.Height as usize);
+            for row in 0..desc.Height as usize {
+                let p = map.pData.cast::<u8>().add(row * map.RowPitch as usize);
+                result.extend_from_slice(std::slice::from_raw_parts(p, stride));
+            }
+            self.context.Unmap(&staging, 0);
+            Ok(result)
+        }
+    }
+}
