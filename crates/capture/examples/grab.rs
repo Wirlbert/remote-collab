@@ -1,7 +1,7 @@
 use anyhow::{Result, bail, ensure};
 use capture::{
     FrameSource, Pixels,
-    platform::{Device, Duplication, Wgc, primary},
+    platform::{Device, Duplication, Scaler, Wgc, primary},
 };
 use std::{
     env,
@@ -39,6 +39,11 @@ fn main() -> Result<()> {
         "Average FPS: {:.1}",
         count as f64 / start.elapsed().as_secs_f64()
     );
+    if env::args().any(|a| a == "--scale") {
+        let scaled = Scaler::new(gpu.clone(), last.size)?.convert(&last)?;
+        last.size = scaled.size;
+        last.pixels = Pixels::Bgra(Scaler::preview(gpu.clone(), &scaled)?);
+    }
     let Pixels::Bgra(texture) = last.pixels else {
         bail!("expected BGRA")
     };
