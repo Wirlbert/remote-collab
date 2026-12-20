@@ -4,7 +4,7 @@
 
 - [x] 1.1 建立 Cargo workspace（`crates/core`、`crates/capture`、`crates/transport`、`services/signaling`、`apps/desktop/src-tauri`），設定共用 `[workspace.dependencies]`、`rust-toolchain.toml`（stable）與 `rustfmt.toml`；驗證：`cargo build --workspace` 成功
 - [x] 1.2 以 Tauri 2 + Vite + TypeScript 建立 `apps/desktop` 前端（pnpm），加入 ESLint 與 Vitest；驗證：`pnpm -C apps/desktop lint`、`pnpm -C apps/desktop test`、`pnpm -C apps/desktop tauri build --debug` 皆成功
-- [ ] 1.3 新增 GitHub Actions（windows-latest）跑 AGENTS.md 的品質閘門與前端 lint/test；驗證：本機以 `act` 或推送分支後 workflow 綠燈（無遠端時以本機執行同樣指令替代）
+- [x] 1.3 新增 GitHub Actions（windows-latest）跑 AGENTS.md 的品質閘門與前端 lint/test；驗證：本機以 `act` 或推送分支後 workflow 綠燈（無遠端時以本機執行同樣指令替代）
 
 ## 2. 協定型別與會話狀態機（crates/core）
 
