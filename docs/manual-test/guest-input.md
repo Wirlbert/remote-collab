@@ -27,6 +27,8 @@
 
 在有桌面讀取權限的 Windows 終端機執行 `cargo test -p input --test win_mouse -- --nocapture` 和 `cargo test -p input --test win_keyboard -- --nocapture`。測試期間不要移動游標或切換視窗。若印出 `GetCursorPos denied`，只能確認訊息與前景斷言，游標結果仍待實機確認。
 
+**2026-12-20 實機結果（Windows 11 互動桌面）**：`win_mouse`、`win_keyboard`、`win_classify`、`forbidden_apis` 全部通過，未印出 `GetCursorPos denied`，表示「注入前後實體游標位置與前景視窗不變」的斷言確實執行並通過。上表的 UI 操作仍待測。
+
 ### 協定驗證
 
 限本機測試會話。用開發版 Guest 的偵錯器在 `guest.ts` 送出輸入的位置設中斷點，取得已開啟的 `input` 通道參照。先授權、點測試編輯區，再在該通道執行以下步驟。檢查 Host 紀錄與後續合法文字，不要使用正式資料。
