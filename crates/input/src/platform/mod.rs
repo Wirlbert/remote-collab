@@ -16,6 +16,7 @@ use windows::Win32::{
     },
 };
 
+mod keyboard;
 pub struct WindowsDesktop;
 
 fn hwnd(w: Win) -> HWND {
@@ -172,13 +173,17 @@ impl Desktop for WindowsDesktop {
         };
         post(w, WM_SYSCOMMAND, command as usize, 0)
     }
-    fn post_char(&mut self, _: Win, _: char) -> Posted {
-        Err(Reason::NoTarget)
+    fn post_char(&mut self, w: Win, c: char) -> Posted {
+        let c = if c == '\n' { '\r' } else { c };
+        for unit in c.encode_utf16(&mut [0; 2]) {
+            post(w, WM_CHAR, usize::from(*unit), 1)?;
+        }
+        Ok(())
     }
-    fn post_key(&mut self, _: Win, _: Key, _: bool) -> Posted {
-        Err(Reason::NoTarget)
+    fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted {
+        keyboard::key(w, key, down)
     }
-    fn edit_command(&mut self, _: Win, _: Shortcut) -> Posted {
-        Err(Reason::NoTarget)
+    fn edit_command(&mut self, w: Win, cmd: Shortcut) -> Posted {
+        keyboard::edit(w, cmd)
     }
 }

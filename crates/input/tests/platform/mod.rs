@@ -129,3 +129,5 @@ pub fn snapshot() -> (Option<(i32, i32)>, HWND) {
         (cursor, GetForegroundWindow())
     }
 }
+#[allow(dead_code)]
+pub mod edit;
