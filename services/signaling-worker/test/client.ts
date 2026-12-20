@@ -44,3 +44,18 @@ export async function register(host: Client) {
   host.send({ type: "host.register", deviceName: "Host" });
   return host.receive("host.registered");
 }
+
+export async function join(host: Client, guest: Client, code: string) {
+  guest.send({ type: "guest.join", code, deviceName: "Guest" });
+  await guest.receive("join.pending");
+  const request = await host.receive("join.request");
+  expect(request.guestName).toBe("Guest");
+  return request.requestId;
+}
+
+export async function approve(host: Client, guest: Client, requestId: string) {
+  host.send({ type: "host.decision", requestId, accept: true });
+  const { sessionId } = await host.receive("session.started");
+  expect(await guest.receive("join.accepted")).toMatchObject({ sessionId, hostName: "Host" });
+  return sessionId;
+}

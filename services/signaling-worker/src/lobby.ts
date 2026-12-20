@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { encode, error, readMessage, type Message } from "./protocol";
 
+type Pending = { request_id: string; host: string; guest: string; code: string; deadline: number };
+
 type Peer = {
   peerId: string;
   ip: string;
@@ -83,19 +85,114 @@ export class Lobby extends DurableObject<Env> {
     }
   }
 
+  private join(ws: WebSocket, code: string, name: string, now: number) {
+    const guest = peer(ws);
+    const registration = this.sql.exec<{ host: string }>(
+      "SELECT host FROM codes WHERE code = ?", code,
+    ).toArray()[0];
+    if (!registration) {
+      const { n } = this.sql.exec<{ n: number }>(
+        "SELECT count(*) AS n FROM ip_failures WHERE ip = ?", guest.ip,
+      ).one();
+      if (n >= 10) return this.send(guest.peerId, error("invalid_code", "rate_limited"));
+      this.sql.exec("INSERT INTO ip_failures(ip,at) VALUES(?,?)", guest.ip, now);
+      return this.send(guest.peerId, error("invalid_code"));
+    }
+    const { host } = registration;
+    if (this.sql.exec("SELECT 1 FROM requests WHERE host = ?", host).toArray().length) {
+      this.failedAttempt(code);
+      return this.send(guest.peerId, error("invalid_code"));
+    }
+
+    const requestId = crypto.randomUUID();
+    this.sql.exec(
+      "INSERT INTO requests(request_id,code,host,guest,guest_name,deadline) VALUES(?,?,?,?,?,?)",
+      requestId, code, host, guest.peerId, name, now + 35_000,
+    );
+    ws.serializeAttachment({ ...guest, role: "guest", code } satisfies Peer);
+    this.send(guest.peerId, { type: "join.pending" });
+    this.send(host, { type: "join.request", requestId, guestName: name });
+  }
+
+  private cancelRequests(host: string) {
+    const pending = this.sql.exec<{ guest: string }>(
+      "DELETE FROM requests WHERE host = ? RETURNING guest", host,
+    ).toArray();
+    for (const { guest } of pending) {
+      this.resetPeer(guest);
+      this.send(guest, error("invalid_code"));
+    }
+  }
+
+  private failedAttempt(code: string) {
+    this.sql.exec("UPDATE codes SET failures = failures + 1 WHERE code = ?", code);
+    const locked = this.sql.exec<{ host: string }>(
+      "DELETE FROM codes WHERE code = ? AND failures >= 5 RETURNING host", code,
+    ).toArray()[0];
+    if (!locked) return;
+    this.resetPeer(locked.host);
+    this.send(locked.host, error("code_locked"));
+    this.cancelRequests(locked.host);
+  }
+
+  private reject(request: Pending, reason: "rejected" | "timeout") {
+    this.failedAttempt(request.code);
+    this.resetPeer(request.guest);
+    this.send(request.guest, { type: "join.rejected", reason });
+  }
+
+  private decide(ws: WebSocket, requestId: string, accept: boolean, now: number) {
+    const host = peer(ws);
+    const request = this.sql.exec<Pending>(
+      "SELECT * FROM requests WHERE request_id = ?", requestId,
+    ).toArray()[0];
+    // A late decision may cross a Guest cancellation. Keep the Host's code alive.
+    if (!request && host.code && host.role === "host") return;
+    if (!request || request.host !== host.peerId) return this.send(host.peerId, error("bad_request"));
+
+    this.sql.exec("DELETE FROM requests WHERE request_id = ?", requestId);
+    const guestSocket = this.socket(request.guest);
+    if (guestSocket?.readyState !== WebSocket.OPEN) {
+      return this.send(host.peerId, { type: "join.cancelled", requestId });
+    }
+    if (!accept) {
+      return this.reject(request, now >= request.deadline - 5_000 ? "timeout" : "rejected");
+    }
+    const { host_name: hostName } = this.sql.exec<{ host_name: string }>(
+      "DELETE FROM codes WHERE code = ? RETURNING host_name", request.code,
+    ).one();
+    const sessionId = crypto.randomUUID();
+    this.sql.exec("INSERT INTO sessions(session_id,host,guest) VALUES(?,?,?)",
+      sessionId, host.peerId, request.guest);
+    ws.serializeAttachment({ ...host, code: undefined, sessionId } satisfies Peer);
+    guestSocket.serializeAttachment({ ...peer(guestSocket), code: undefined, sessionId } satisfies Peer);
+    this.send(request.guest, { type: "join.accepted", sessionId, hostName });
+    this.send(host.peerId, { type: "session.started", sessionId });
+  }
+
   private expire(now: number) {
+    this.sql.exec("DELETE FROM ip_failures WHERE at <= ?", now - 60_000);
     const expired = this.sql.exec<{ host: string }>(
       "DELETE FROM codes WHERE expires_at <= ? RETURNING host", now,
     ).toArray();
     for (const { host } of expired) {
       this.resetPeer(host);
       this.send(host, error("code_expired"));
+      this.cancelRequests(host);
     }
+    const timedOut = this.sql.exec<Pending>(
+      "DELETE FROM requests WHERE deadline <= ? RETURNING *", now,
+    ).toArray();
+    for (const request of timedOut) this.reject(request, "timeout");
   }
 
   private schedule() {
     const { next } = this.sql.exec<{ next: number | null }>(
-      "SELECT min(expires_at) AS next FROM codes",
+      `SELECT min(t) AS next FROM (
+        SELECT min(expires_at) AS t FROM codes
+        UNION ALL SELECT min(deadline) FROM requests
+        UNION ALL SELECT min(at) + 60000 FROM ip_failures
+      )`,
     ).one();
     return next === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(next);
   }
@@ -103,6 +200,21 @@ export class Lobby extends DurableObject<Env> {
   alarm() {
     this.expire(Date.now());
     return this.schedule();
+  }
+
+  webSocketClose(ws: WebSocket) {
+    const { peerId } = peer(ws);
+    const cancelled = this.sql.exec<Pending>(
+      "DELETE FROM requests WHERE guest = ? RETURNING *", peerId,
+    ).toArray();
+    for (const request of cancelled) {
+      this.send(request.host, { type: "join.cancelled", requestId: request.request_id });
+    }
+    return this.schedule();
+  }
+
+  webSocketError(ws: WebSocket) {
+    return this.webSocketClose(ws);
   }
 
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
@@ -113,6 +225,10 @@ export class Lobby extends DurableObject<Env> {
     const sender = peer(ws);
     if (message.type === "host.register" && sender.role === "idle") {
       this.register(ws, message.deviceName, now);
+    } else if (message.type === "guest.join" && sender.role === "idle") {
+      this.join(ws, message.code, message.deviceName, now);
+    } else if (message.type === "host.decision") {
+      this.decide(ws, message.requestId, message.accept, now);
     } else {
       this.send(sender.peerId, error("bad_request"));
     }
