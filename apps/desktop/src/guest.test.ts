@@ -1,0 +1,64 @@
+import { afterEach, expect, test, vi } from "vitest"
+import { mount } from "./app"
+
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+
+test("queues early candidates, answers recvonly and reports local ICE", async () => {
+  vi.useFakeTimers()
+  const pc = {
+    addTransceiver: vi.fn(), addIceCandidate: vi.fn(), close: vi.fn(),
+    setRemoteDescription: vi.fn(), setLocalDescription: vi.fn(),
+    createAnswer: vi.fn().mockResolvedValue({ type: "answer", sdp: "local" }),
+    onicecandidate: vi.fn(), ontrack: vi.fn(), ondatachannel: vi.fn(),
+  }
+  vi.stubGlobal("RTCPeerConnection", class { constructor() { return pc } })
+  const send = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, send)
+  document.getElementById("watch")!.click()
+  const input = document.querySelector("input")!
+  input.value = "001234"
+  document.querySelector("form")!.requestSubmit()
+  expect(send).toHaveBeenCalledWith("join", { code: "001234" })
+  ui.update({ status: "AwaitingHostApproval" })
+  expect(document.querySelector("#viewer-title")?.textContent).toBe("等待對方同意")
+  ui.update({ status: "Connecting", stun_servers: [] })
+  const candidate = { kind: "candidate" as const, candidate: "candidate:1" }
+  await ui.remote(candidate)
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  expect(pc.addTransceiver).toHaveBeenCalledWith("video", { direction: "recvonly" })
+  expect(pc.setRemoteDescription).toHaveBeenCalledBefore(pc.addIceCandidate)
+  expect(pc.addIceCandidate).toHaveBeenCalledWith(candidate)
+  expect(send).toHaveBeenCalledWith("send_local_sdp", { sdp: "local" })
+  pc.onicecandidate({ candidate: { toJSON: () => ({ candidate: "here" }) } })
+  expect(send).toHaveBeenCalledWith("send_local_candidate", { payload: { kind: "candidate", candidate: "here" } })
+  const receiver = { jitterBufferTarget: 100 }
+  const stream = {}
+  pc.ontrack({ track: { kind: "video" }, streams: [stream], receiver })
+  expect(receiver.jitterBufferTarget).toBe(0)
+  const video = document.querySelector("video")!
+  expect(video.srcObject).toBe(stream)
+  const channel = { label: "control", readyState: "open", send: vi.fn() }
+  pc.ondatachannel({ channel })
+  ui.update({ status: "Connected" })
+  video.click()
+  video.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }))
+  expect(channel.send).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(2000)
+  expect(channel.send).toHaveBeenCalledWith('{"t":"ping"}')
+  document.getElementById("leave")!.click()
+  expect(channel.send).toHaveBeenLastCalledWith('{"t":"bye"}')
+  expect(pc.close).toHaveBeenCalled()
+  expect(video.srcObject).toBeNull()
+})
+
+test("Guest failure messages", () => {
+  const ui = mount(document.body, vi.fn())
+  document.getElementById("watch")!.click()
+  for (const [reason, text] of Object.entries({
+    InvalidCode: "配對碼無效或已過期", Timeout: "對方未回應", Rejected: "對方拒絕連線",
+    IceFailed: "無法建立直接連線（網路限制）", NetworkLost: "網路中斷",
+  })) {
+    ui.update({ status: "Ended", reason })
+    expect(document.getElementById("viewer-hint")?.textContent).toBe(text)
+  }
+})

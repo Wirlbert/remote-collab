@@ -1,3 +1,5 @@
+import { Viewer, type Signal } from "./guest"
+
 export type Session = {
   status: "Idle" | "Registering" | "WaitingForGuest" | "AwaitingConsent" | "Approving"
     | "Joining" | "AwaitingHostApproval" | "Connecting" | "Connected" | "Ended"
@@ -45,7 +47,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       <span id="status" role="status"></span>
     </header>
     <section class="workspace">
-      <nav><button class="selected" id="share">分享畫面</button></nav>
+      <nav><button class="selected" id="share">分享畫面</button><button id="watch">觀看畫面</button></nav>
       <article id="host">
         <div class="display" aria-hidden="true">
           <svg width="112" height="88" viewBox="0 0 112 88" fill="none">
@@ -61,6 +63,17 @@ export function mount(root: HTMLElement, invoke: Command) {
         <strong id="sharing" hidden>正在分享畫面</strong>
         <p id="encoder"></p>
         <button id="action" class="primary"></button>
+      </article>
+      <article id="viewer" hidden>
+        <h2 id="viewer-title">觀看遠端畫面</h2>
+        <p id="viewer-hint"></p>
+        <form id="join">
+          <label for="pair">輸入對方提供的六位數配對碼</label>
+          <input id="pair" placeholder="000000" type="text" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
+          <button class="primary">請求連線</button>
+        </form>
+        <video hidden autoplay muted playsinline aria-label="遠端唯讀畫面"></video>
+        <button class="danger" id="leave" hidden>中斷</button>
       </article>
       <p id="error" role="alert"></p>
     </section>
@@ -79,6 +92,33 @@ export function mount(root: HTMLElement, invoke: Command) {
   const send: Command = async (name, args) => {
     el("error").textContent = ""
     try { return await invoke(name, args) } catch (e) { error(e) }
+  }
+  let watching = false
+  const video = root.querySelector("video")!
+  const viewer = new Viewer(video, send)
+  const showMode = (guest: boolean) => {
+    if (active) return
+    watching = guest
+    el("host").hidden = guest
+    el("viewer").hidden = !guest
+    el("share").classList.toggle("selected", !guest)
+    el("watch").classList.toggle("selected", guest)
+    el("error").textContent = ""
+    update({ status: "Idle" })
+  }
+  el("share").onclick = () => showMode(false)
+  el("watch").onclick = () => showMode(true)
+  el("join").onsubmit = e => {
+    e.preventDefault()
+    if (!active) void send("join", { code: el<HTMLInputElement>("pair").value })
+  }
+  el("leave").onclick = () => { viewer.close(); void send("leave") }
+  window.addEventListener("pagehide", () => viewer.close())
+  async function remote(signal: Signal) {
+    if (!watching || !active) return
+    try { await viewer.receive(signal) } catch (e) {
+      if (active) { viewer.close(); await send("report_ice", { status: "failed" }); error(e) }
+    }
   }
   function dismiss() {
     window.clearInterval(timer)
@@ -113,6 +153,19 @@ export function mount(root: HTMLElement, invoke: Command) {
     const sharing = state.status === "Connected"
     el("status").textContent = labels[state.status]
     el("status").classList.toggle("live", sharing)
+    el<HTMLButtonElement>("share").disabled = active
+    el<HTMLButtonElement>("watch").disabled = active
+    if (watching) {
+      el("viewer-title").textContent = state.status === "Idle" ? "觀看遠端畫面" : labels[state.status]
+      el("viewer-hint").textContent = description(state)
+      el("join").hidden = active
+      el("leave").hidden = !active
+      video.hidden = !sharing
+      root.classList.toggle("playing", sharing)
+      if (state.status === "Connecting") viewer.start(state.stun_servers ?? [])
+      if (!active) viewer.close()
+      return
+    }
     el("title").textContent = state.status === "Idle" ? "分享您的主螢幕" : labels[state.status]
     el("hint").textContent = description(state) || (state.code ? "將這組一次性配對碼告訴對方，10 分鐘內有效。" :
       active ? "只有您允許後，對方才能觀看畫面。" : "開始後會取得一次性配對碼。對方只能觀看，無法操作。")
@@ -125,5 +178,5 @@ export function mount(root: HTMLElement, invoke: Command) {
     else dismiss()
   }
   update({ status: "Idle" })
-  return { update, consent, error }
+  return { update, consent, error, remote }
 }
