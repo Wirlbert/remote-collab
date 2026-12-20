@@ -114,7 +114,8 @@ export function mount(root: HTMLElement, invoke: Command) {
     e.preventDefault()
     if (!active) void send("join", { code: el<HTMLInputElement>("pair").value })
   }
-  el("leave").onclick = () => { viewer.close(); void send("leave") }
+  // Wait for Ended in update() before sending bye so peer.left cannot race Leave.
+  el("leave").onclick = () => void send("leave")
   window.addEventListener("pagehide", () => viewer.close())
   async function remote(signal: Signal) {
     if (!watching || !active) return

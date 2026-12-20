@@ -494,6 +494,34 @@ mod tests {
     }
 
     #[test]
+    fn local_leave_keeps_user_left_after_late_peer_events_for_both_roles() {
+        for host in [true, false] {
+            let (connected, _) = step(connecting(host), IceConnected);
+            let session_id = connected.peer().unwrap().session_id;
+            let (ended, _) = step(connected, Leave);
+            assert_eq!(
+                ended,
+                Ended {
+                    reason: R::UserLeft
+                }
+            );
+            for event in [
+                Bye,
+                Remote(M::PeerLeft {
+                    session_id,
+                    reason: Departure::Left,
+                }),
+                Remote(M::PeerLeft {
+                    session_id,
+                    reason: Departure::Disconnected,
+                }),
+            ] {
+                assert_eq!(step(ended.clone(), event), (ended.clone(), vec![]));
+            }
+        }
+    }
+
+    #[test]
     fn invalid_expired_locked_and_unreachable() {
         for (code, reason) in [
             (ErrorCode::CodeExpired, R::InvalidCode),

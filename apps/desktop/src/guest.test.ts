@@ -3,8 +3,7 @@ import { mount } from "./app"
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
-test("queues early candidates, answers recvonly and reports local ICE", async () => {
-  vi.useFakeTimers()
+function mockPeerConnection() {
   const pc = {
     addTransceiver: vi.fn(), addIceCandidate: vi.fn(), close: vi.fn(),
     setRemoteDescription: vi.fn(), setLocalDescription: vi.fn(),
@@ -12,6 +11,12 @@ test("queues early candidates, answers recvonly and reports local ICE", async ()
     onicecandidate: vi.fn(), ontrack: vi.fn(), ondatachannel: vi.fn(),
   }
   vi.stubGlobal("RTCPeerConnection", class { constructor() { return pc } })
+  return pc
+}
+
+test("queues early candidates, answers recvonly and reports local ICE", async () => {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
   const send = vi.fn().mockResolvedValue(undefined)
   const ui = mount(document.body, send)
   document.getElementById("watch")!.click()
@@ -45,10 +50,36 @@ test("queues early candidates, answers recvonly and reports local ICE", async ()
   expect(channel.send).not.toHaveBeenCalled()
   vi.advanceTimersByTime(2000)
   expect(channel.send).toHaveBeenCalledWith('{"t":"ping"}')
-  document.getElementById("leave")!.click()
-  expect(channel.send).toHaveBeenLastCalledWith('{"t":"bye"}')
+  ui.update({ status: "Ended", reason: "PeerLeft" })
+  expect(document.getElementById("viewer-hint")?.textContent).toBe("對方已中斷連線")
   expect(pc.close).toHaveBeenCalled()
   expect(video.srcObject).toBeNull()
+})
+
+test("Guest waits for UserLeft before sending bye and closing the connection", async () => {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const send = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, send)
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  const channel = { label: "control", readyState: "open", send: vi.fn() }
+  pc.ondatachannel({ channel })
+  ui.update({ status: "Connected" })
+
+  document.getElementById("leave")!.click()
+  expect(send).toHaveBeenLastCalledWith("leave", undefined)
+  // The command only queues Leave. Early teardown can trigger peer.left from the Host.
+  await vi.advanceTimersByTimeAsync(0)
+  expect(channel.send).not.toHaveBeenCalled()
+  expect(pc.close).not.toHaveBeenCalled()
+
+  ui.update({ status: "Ended", reason: "UserLeft" })
+  expect(document.getElementById("viewer-hint")?.textContent).toBe("您已中斷連線")
+  expect(channel.send).toHaveBeenCalledExactlyOnceWith('{"t":"bye"}')
+  expect(pc.close).toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 test("Guest failure messages", () => {

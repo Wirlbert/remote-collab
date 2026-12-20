@@ -52,7 +52,7 @@
 - [x] 8.1 信令伺服器：Guest 在等待同意期間斷線時，`disconnect` 也要移除 `guest == id` 的請求，並通知 Host 取消同意對話框、回到 `WaitingForGuest`（新增伺服器→Host 的取消訊息，更新 design D3 訊息表與 core 協定型別/狀態機/前端）；`decide` 先確認 Guest 在線再消耗配對碼；驗證：`cargo test -p signaling` 新增整合測試「Guest 等待中斷線 → Host 收到取消、其他 Guest 可立即加入、錯誤計數未增加」，並有 `cargo test -p core` 與 Vitest 覆蓋取消後的狀態與對話框關閉
 - [x] 8.2 信令伺服器：每 IP 限流只計入找不到對應 Host 的 `guest.join`（與 design D3 一致），有效配對碼不計次；驗證：`cargo test -p signaling` 新增測試「同一 IP 連續 11 次以有效碼加入不被限流；11 次無效碼第 11 次被限流」
 - [x] 8.3 硬體編碼：輸入/輸出尺寸改變時重建硬體 MFT 而不是永久降級到 OpenH264（重建失敗才降級）；驗證：`cargo test -p capture` 以 mock 編碼器測試 `AdaptiveEncoder` 在尺寸改變時重建、重建失敗才降級；實機切換解析度後 Host 仍顯示硬體編碼，併入 4.3 手動驗證
-- [ ] 8.4 修正 Guest 主動按「中斷」後，Guest 自己顯示「對方已中斷連線」（`EndReason::PeerLeft`）而非「您已中斷連線」（`UserLeft`）的問題（2026-12-20 同機實測發現；Host 端顯示正確）。先查清楚 Guest 離開時是哪個事件先讓狀態機結束（例如 Guest 前端送出 `bye` / 關閉 PeerConnection 後回流成本地的 `Bye` 或 `peer.left`），確保本地發起的離開一律以 `UserLeft` 結束、之後的遠端事件不覆寫原因；Host 主動中斷時同樣檢查；驗證：`cargo test -p core session::` 新增「Guest/Host 主動離開後即使再收到 Bye 或 peer.left，原因仍為 UserLeft」的測試，Vitest 新增 Guest 按中斷後提示為「您已中斷連線」的測試
+- [x] 8.4 修正 Guest 主動按「中斷」後，Guest 自己顯示「對方已中斷連線」（`EndReason::PeerLeft`）而非「您已中斷連線」（`UserLeft`）的問題（2026-12-20 同機實測發現；Host 端顯示正確）。先查清楚 Guest 離開時是哪個事件先讓狀態機結束（例如 Guest 前端送出 `bye` / 關閉 PeerConnection 後回流成本地的 `Bye` 或 `peer.left`），確保本地發起的離開一律以 `UserLeft` 結束、之後的遠端事件不覆寫原因；Host 主動中斷時同樣檢查；驗證：`cargo test -p core session::` 新增「Guest/Host 主動離開後即使再收到 Bye 或 peer.left，原因仍為 UserLeft」的測試，Vitest 新增 Guest 按中斷後提示為「您已中斷連線」的測試
 
 ## Workflow follow-up
 
