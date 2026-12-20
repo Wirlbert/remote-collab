@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Replace the placeholder with the deployed workers.dev endpoint before release.
+pub const PUBLIC_SIGNALING_URL: &str = "wss://remote-collab-signaling.example.workers.dev/ws";
+const LEGACY_DEFAULT_URL: &str = "ws://127.0.0.1:8787/ws";
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
@@ -17,7 +21,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            signaling_url: "ws://127.0.0.1:8787/ws".into(),
+            signaling_url: PUBLIC_SIGNALING_URL.into(),
             stun_servers: vec!["stun:stun.l.google.com:19302".into()],
             device_name: env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
         }
@@ -35,7 +39,13 @@ impl Config {
 
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read_to_string(path) {
-            Ok(s) => Ok(toml::from_str(&s)?),
+            Ok(s) => {
+                let mut config: Self = toml::from_str(&s)?;
+                if config.signaling_url == LEGACY_DEFAULT_URL {
+                    config.signaling_url = PUBLIC_SIGNALING_URL.into();
+                }
+                Ok(config)
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -74,11 +84,52 @@ impl Config {
 }
 
 #[test]
+fn missing_file_uses_public_signaling() -> Result<()> {
+    let file = env::temp_dir()
+        .join(uuid::Uuid::new_v4().to_string())
+        .join("config.toml");
+    assert!(PUBLIC_SIGNALING_URL.starts_with("wss://"));
+    assert_eq!(Config::load(&file)?.signaling_url, PUBLIC_SIGNALING_URL);
+    Ok(())
+}
+
+#[test]
+fn legacy_default_migrates_only_in_memory() -> Result<()> {
+    let file = env::temp_dir().join(format!("{}.toml", uuid::Uuid::new_v4()));
+    let mut config = Config {
+        device_name: "測試電腦".into(),
+        signaling_url: LEGACY_DEFAULT_URL.into(),
+        stun_servers: vec!["stun:custom.example".into()],
+    };
+    config.save(&file)?;
+    let contents = fs::read(&file)?;
+    config.signaling_url = PUBLIC_SIGNALING_URL.into();
+    assert_eq!(Config::load(&file)?, config);
+    assert_eq!(fs::read(&file)?, contents);
+    fs::remove_file(file)?;
+    Ok(())
+}
+
+#[test]
+fn custom_lan_address_is_preserved() -> Result<()> {
+    let file = env::temp_dir().join(format!("{}.toml", uuid::Uuid::new_v4()));
+    let config = Config {
+        signaling_url: "ws://192.168.1.20:8787/ws".into(),
+        stun_servers: vec![],
+        ..Config::default()
+    };
+    config.save(&file)?;
+    assert_eq!(Config::load(&file)?, config);
+    fs::remove_file(file)?;
+    Ok(())
+}
+
+#[test]
 fn defaults_and_round_trip() -> Result<()> {
     let dir = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     let file = dir.join("config.toml");
     let original = Config::load(&file)?;
-    assert_eq!(original.signaling_url, "ws://127.0.0.1:8787/ws");
+    assert_eq!(original.signaling_url, PUBLIC_SIGNALING_URL);
     assert_eq!(original.stun_servers, ["stun:stun.l.google.com:19302"]);
     assert!(!original.device_name.is_empty());
     original.save(&file)?;
