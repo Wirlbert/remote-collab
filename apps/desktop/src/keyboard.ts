@@ -11,7 +11,7 @@ const shortcuts = new Map([
 const reasons = new Map([
   ["elevated", "此視窗以較高權限執行，無法遠端操作"],
   ["uwp", "此類型的視窗（市集/新式 App）目前無法遠端操作"],
-  ["nonclient", "目前不支援移動或調整視窗大小"],
+  ["nonclient", "目前不支援視窗框線上的操作（移動、調整大小、捲軸、選單列），請改用滾輪或鍵盤"],
   ["own-window", "無法操作遠端協作程式本身"],
   ["no-target", "請先點擊要輸入的視窗"],
 ])

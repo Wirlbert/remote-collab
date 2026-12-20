@@ -60,6 +60,7 @@ test("blocked messages are throttled separately for three seconds", () => {
   vi.useFakeTimers()
   const show = vi.fn(), report = blockedReporter(show)
   for (const reason of ["elevated", "uwp", "nonclient", "own-window", "no-target"]) report(reason)
+  expect(show).toHaveBeenCalledWith("目前不支援視窗框線上的操作（移動、調整大小、捲軸、選單列），請改用滾輪或鍵盤")
   vi.advanceTimersByTime(2999)
   report("uwp")
   expect(show).toHaveBeenCalledTimes(5)

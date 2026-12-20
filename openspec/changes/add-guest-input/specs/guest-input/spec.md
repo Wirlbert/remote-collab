@@ -85,7 +85,7 @@ Guest 按下 `Ctrl+C`、`Ctrl+X`、`Ctrl+V`、`Ctrl+A`、`Ctrl+Z` 時，若鍵�
 - **THEN** 文字被貼到第二個編輯框
 
 ### Requirement: 無法操作的目標須提示
-Host SHALL 偵測下列無法以視窗注入操作的情況並通知 Guest，MUST NOT 默默丟棄輸入：目標視窗的權限高於 RemoteCollab（例如以系統管理員執行）、UWP/WinUI 3 視窗、標題列拖曳/邊框調整大小/最大化、目標視窗已關閉。Guest MUST 顯示可理解的原因，同一原因在 3 秒內最多提示一次。
+Host SHALL 偵測下列無法以視窗注入操作的情況並通知 Guest，MUST NOT 默默丟棄輸入：目標視窗的權限高於 RemoteCollab（例如以系統管理員執行）、UWP/WinUI 3 視窗、標題列拖曳/邊框調整大小/最大化、點擊非客戶區的捲軸/選單列/系統選單、目標視窗已關閉。Guest MUST 顯示可理解的原因，同一原因在 3 秒內最多提示一次。
 
 #### Scenario: 系統管理員視窗
 - **WHEN** Guest 點擊一個以系統管理員權限執行的視窗，而 RemoteCollab 不是
@@ -93,7 +93,7 @@ Host SHALL 偵測下列無法以視窗注入操作的情況並通知 Guest，MUS
 
 #### Scenario: 拖曳標題列
 - **WHEN** Guest 在某視窗的標題列按住拖曳
-- **THEN** 視窗不移動，Host 游標不動，Guest 顯示「目前不支援移動或調整視窗大小」
+- **THEN** 視窗不移動，Host 游標不動，Guest 顯示「目前不支援視窗框線上的操作（移動、調整大小、捲軸、選單列），請改用滾輪或鍵盤」
 
 #### Scenario: 關閉按鈕
 - **WHEN** Guest 點擊某個一般視窗標題列上的關閉按鈕

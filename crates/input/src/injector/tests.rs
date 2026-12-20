@@ -179,6 +179,16 @@ fn double_click_conditions() {
     }
 }
 #[test]
+fn scrollbar_click_reports_nonclient_without_posting_mouse_messages() {
+    let mut i = fixture();
+    i.desktop.hit = Hit::Unsupported;
+    let now = Instant::now();
+    assert_eq!(i.inject(button(0., true), now), Some(Reason::Nonclient));
+    assert_eq!(i.inject(button(0., false), now), None);
+    assert!(i.desktop.mouse.is_empty());
+    assert!(i.desktop.commands.is_empty());
+}
+#[test]
 fn frame_actions() {
     let now = Instant::now();
     for hit in [Hit::Close, Hit::Minimize] {

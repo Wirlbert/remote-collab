@@ -29,6 +29,27 @@ fn packed((x, y): Point) -> isize {
     (x as u16 as isize) | ((y as u16 as isize) << 16)
 }
 
+fn decode_hit(hit: u32) -> Hit {
+    match hit {
+        HTCLIENT => Hit::Client,
+        HTCLOSE => Hit::Close,
+        HTMINBUTTON => Hit::Minimize,
+        HTCAPTION => Hit::Caption,
+        HTLEFT..=HTBOTTOMRIGHT | HTMAXBUTTON | HTVSCROLL | HTHSCROLL | HTMENU | HTSYSMENU => {
+            Hit::Unsupported
+        }
+        _ => Hit::Ignore,
+    }
+}
+
+#[test]
+fn scrollbars_and_menus_are_unsupported() {
+    for code in [HTVSCROLL, HTHSCROLL, HTMENU, HTSYSMENU] {
+        assert_eq!(decode_hit(code), Hit::Unsupported);
+    }
+    assert_eq!(decode_hit(HTNOWHERE), Hit::Ignore);
+}
+
 fn post(w: Win, msg: u32, wp: usize, lp: isize) -> Posted {
     if w == 0 {
         return Err(Reason::NoTarget);
@@ -109,14 +130,7 @@ impl Desktop for WindowsDesktop {
         if result.0 == 0 {
             return Hit::Client;
         }
-        match hit as u32 {
-            HTCLIENT => Hit::Client,
-            HTCLOSE => Hit::Close,
-            HTMINBUTTON => Hit::Minimize,
-            HTCAPTION => Hit::Caption,
-            HTLEFT..=HTBOTTOMRIGHT | HTMAXBUTTON => Hit::Unsupported,
-            _ => Hit::Ignore,
-        }
+        decode_hit(hit as u32)
     }
     fn double_click_policy(&self, w: Win) -> Option<(Duration, Point)> {
         // SAFETY: Class style and system metric queries return values, not borrowed memory.
