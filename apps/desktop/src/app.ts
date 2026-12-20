@@ -1,3 +1,129 @@
-export function mount(root: HTMLElement) {
-  root.innerHTML = "<h1>遠端協作</h1>"
+export type Session = {
+  status: "Idle" | "Registering" | "WaitingForGuest" | "AwaitingConsent" | "Approving"
+    | "Joining" | "AwaitingHostApproval" | "Connecting" | "Connected" | "Ended"
+  code?: string
+  guest_name?: string
+  request_id?: string
+  reason?: string
+  signaling_url?: string
+  stun_servers?: string[]
+  encoder?: string
+  interrupted?: boolean
+  peer?: { name: string; host: boolean }
+}
+
+export type Command = (name: string, args?: Record<string, unknown>) => Promise<unknown>
+
+const labels: Record<Session["status"], string> = {
+  Idle: "尚未連線", Registering: "正在取得配對碼", WaitingForGuest: "等待連線",
+  AwaitingConsent: "等待您同意", Approving: "連線中", Joining: "正在送出請求",
+  AwaitingHostApproval: "等待對方同意", Connecting: "連線中", Connected: "已連線", Ended: "已中斷",
+}
+
+const reasons: Record<string, string> = {
+  UserLeft: "您已中斷連線", PeerLeft: "對方已中斷連線", NetworkLost: "網路中斷",
+  Rejected: "對方拒絕連線", Timeout: "對方未回應", IceFailed: "無法建立直接連線（網路限制）",
+  InvalidCode: "配對碼無效或已過期", CodeLocked: "配對碼已鎖定，請重新產生配對碼",
+}
+
+export function description(state: Session) {
+  if (state.reason === "SignalingUnreachable") return "無法連線信令伺服器 " + state.signaling_url
+  if (state.interrupted) return "網路不穩，正在重新連線"
+  if (state.reason) return reasons[state.reason] ?? state.reason
+  return state.peer?.name ?? ""
+}
+
+export function mount(root: HTMLElement, invoke: Command) {
+  root.innerHTML = `
+    <header>
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+        <rect width="34" height="34" rx="9" fill="#05665d"/>
+        <path d="M20 8H8v12h5M14 26h12V14h-5" stroke="white" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="M13 16h6m-3-3 3 3-3 3" stroke="#80f5c8" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+      <h1>遠端協作</h1>
+      <span id="status" role="status"></span>
+    </header>
+    <section class="workspace">
+      <nav><button class="selected" id="share">分享畫面</button></nav>
+      <article id="host">
+        <div class="display" aria-hidden="true">
+          <svg width="112" height="88" viewBox="0 0 112 88" fill="none">
+            <path d="M45 59v14h22V59" fill="#98cebe"/>
+            <rect x="9" y="8" width="94" height="58" rx="7" fill="#fff" stroke="#165d57" stroke-width="3"/>
+            <rect x="16" y="15" width="80" height="44" rx="3" fill="#dbf4eb"/>
+            <path d="M35 75h42M56 49V25m-10 10 10-10 10 10" stroke="#12786b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h2 id="title"></h2>
+        <p id="hint"></p>
+        <output id="code" aria-label="配對碼"></output>
+        <strong id="sharing" hidden>正在分享畫面</strong>
+        <p id="encoder"></p>
+        <button id="action" class="primary"></button>
+      </article>
+      <p id="error" role="alert"></p>
+    </section>
+    <dialog aria-labelledby="prompt">
+      <h2 id="prompt">允許對方觀看畫面？</h2>
+      <p><b id="guest-name"></b> 想觀看您的主螢幕。請先確認對方身分。</p>
+      <p id="remaining"></p>
+      <div class="actions"><button id="deny">拒絕</button><button id="allow" class="primary">允許</button></div>
+    </dialog>`
+  const el = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>("#" + id)!
+  const dialog = root.querySelector("dialog")!
+  let timer: number | undefined
+  let request: string | undefined
+  let active = false
+  const error = (e: unknown) => { el("error").textContent = String(e) }
+  const send: Command = async (name, args) => {
+    el("error").textContent = ""
+    try { return await invoke(name, args) } catch (e) { error(e) }
+  }
+  function dismiss() {
+    window.clearInterval(timer)
+    if (dialog.open) dialog.close()
+  }
+  function respond(accept: boolean) {
+    if (!dialog.open) return
+    dismiss()
+    void send("respond_consent", { accept })
+  }
+  function consent(id: string, name: string) {
+    if (id === request) return
+    dismiss()
+    request = id
+    el("guest-name").textContent = name
+    const deadline = Date.now() + 30_000
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+      el("remaining").textContent = seconds + " 秒後自動拒絕"
+      if (!seconds) respond(false)
+    }
+    dialog.showModal()
+    tick()
+    timer = window.setInterval(tick, 250)
+  }
+  el("allow").onclick = () => respond(true)
+  el("deny").onclick = () => respond(false)
+  dialog.oncancel = e => { e.preventDefault(); respond(false) }
+  el("action").onclick = () => void send(active ? "stop_sharing" : "start_sharing")
+  function update(state: Session) {
+    active = !["Idle", "Ended"].includes(state.status)
+    const sharing = state.status === "Connected"
+    el("status").textContent = labels[state.status]
+    el("status").classList.toggle("live", sharing)
+    el("title").textContent = state.status === "Idle" ? "分享您的主螢幕" : labels[state.status]
+    el("hint").textContent = description(state) || (state.code ? "將這組一次性配對碼告訴對方，10 分鐘內有效。" :
+      active ? "只有您允許後，對方才能觀看畫面。" : "開始後會取得一次性配對碼。對方只能觀看，無法操作。")
+    el("code").textContent = state.code ?? ""
+    el("sharing").hidden = !sharing
+    el("encoder").textContent = sharing ? state.encoder ?? "正在啟動編碼器" : ""
+    el("action").textContent = sharing ? "中斷" : active ? "停止分享" : "開始分享"
+    el("action").classList.toggle("danger", active)
+    if (state.status === "AwaitingConsent") consent(state.request_id!, state.guest_name!)
+    else dismiss()
+  }
+  update({ status: "Idle" })
+  return { update, consent, error }
 }

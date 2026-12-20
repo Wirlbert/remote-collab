@@ -1,0 +1,34 @@
+* { box-sizing: border-box }
+:root { font: 16px/1.6 "Segoe UI", "Microsoft JhengHei UI", sans-serif; color: #153331; background: #f2f6f5 }
+body, h1, h2, p { margin: 0 }
+header, nav, .actions { display: flex; align-items: center; gap: 12px }
+header { padding: 18px clamp(20px, 5vw, 64px); background: white; border-bottom: 1px solid #dbe5e2 }
+h1 { font-size: 19px; letter-spacing: 1px }
+h2 { font-size: 26px; line-height: 1.4 }
+#status { margin-left: auto; font-size: 14px; color: #526662 }
+#status::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #a8b7b4 }
+#status.live::before { background: #00a67d }
+.workspace { max-width: 760px; margin: clamp(16px, 5vh, 52px) auto; padding: 0 24px }
+nav { margin-bottom: 16px; gap: 6px }
+button, input, textarea { font: inherit }
+button { border: 1px solid #cbdad7; border-radius: 9px; padding: 10px 20px; background: white; color: inherit; font-weight: 600; cursor: pointer }
+button:hover { filter: brightness(.95) }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 3px solid #47bbab; outline-offset: 3px }
+nav button { border: 0; background: transparent; font-size: 15px; padding: 8px 16px; color: #536865 }
+nav .selected { color: #075b52; background: #d9ede8 }
+article, dialog { background: white; border: 1px solid #dbe5e2; border-radius: 20px; padding: clamp(24px, 5vh, 56px) 24px; box-shadow: 0 8px 24px #15493f08; text-align: center }
+p { margin-top: 12px; color: #526662; overflow-wrap: anywhere }
+p:empty, output:empty, [hidden] { display: none !important }
+.display { margin-bottom: 12px }
+.primary { color: white; background: #05665d; border-color: transparent; min-width: 138px }
+.danger, #error { color: #a52531 }
+.danger { background: #fdf2f3; border-color: #e8bec4 }
+#action { margin-top: 24px }
+#code { display: block; color: #084e46; font: 600 clamp(36px, 7vw, 56px) Consolas, monospace; letter-spacing: .16em; margin: 20px 0 0 .16em }
+#sharing { display: inline-block; padding: 6px 14px; background: #fbe8ea; color: #a52531; border-radius: 16px; margin-top: 18px }
+dialog { width: min(420px, 90%); color: inherit; text-align: left; padding: 28px }
+dialog::backdrop { background: #0b242460 }
+dialog h2 { font-size: 22px }
+.actions { justify-content: flex-end; margin-top: 24px }
+@media (max-height: 560px) { .display { display: none } header { padding-block: 10px } }
