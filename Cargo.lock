@@ -286,6 +286,10 @@ dependencies = [
 [[package]]
 name = "capture"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "windows",
+]
 
 [[package]]
 name = "cargo-platform"

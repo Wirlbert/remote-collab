@@ -21,7 +21,7 @@
 
 ## 4. 畫面擷取與編碼（crates/capture）
 
-- [ ] 4.1 定義 `FrameSource` 與 `VideoEncoder` trait、`Frame`、`EncoderKind`（design D5/D6），建立 `platform/` 模組與 D3D11 device 建立；驗證：`cargo test -p capture` 編譯與 trait 單元測試通過
+- [x] 4.1 定義 `FrameSource` 與 `VideoEncoder` trait、`Frame`、`EncoderKind`（design D5/D6），建立 `platform/` 模組與 D3D11 device 建立；驗證：`cargo test -p capture` 編譯與 trait 單元測試通過
 - [ ] 4.2 實作 WGC 主螢幕擷取（含游標、Win11 關閉邊框）；驗證：`cargo run -p capture --example grab -- --source wgc --frames 60 --out target/grab.png` 輸出畫面截圖並印出平均 FPS ≥ 30 [手動驗證]
 - [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]
 - [ ] 4.4 實作 D3D11 VideoProcessor 縮放與 BGRA→NV12（>1920×1080 等比縮小、寬高取偶數）；驗證：單元測試計算輸出尺寸（2560×1440→1920×1080、3440×1440→1920×802）；`grab` 範例加 `--scale` 輸出 NV12 轉回的 PNG 目視正確 [手動驗證]
