@@ -7,7 +7,7 @@ use axum::{
     response::Response,
     routing::get,
 };
-use collab_core::protocol::{ErrorCode, Message};
+use collab_core::protocol::{Departure, ErrorCode, Message, Rejection};
 use rand::Rng;
 use std::{
     collections::HashMap,
@@ -22,13 +22,23 @@ type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type Shared = Arc<Mutex<Lobby>>;
 const CODE_LIFETIME: i64 = 600_000;
 
+struct Request {
+    host: Id,
+    guest: Id,
+    code: String,
+    sent: i64,
+}
+
 struct Registration {
+    name: String,
     host: Id,
     expires_at: i64,
 }
 
 #[derive(Default)]
 struct Lobby {
+    requests: HashMap<Id, Request>,
+    sessions: HashMap<Id, (Id, Id)>,
     peers: HashMap<Id, mpsc::Sender<Message>>,
     codes: HashMap<String, Registration>,
 }
@@ -52,10 +62,24 @@ impl Lobby {
             .collect();
         for host in expired {
             self.error(host, ErrorCode::CodeExpired);
+            self.cancel_requests(host);
+        }
+        let timeouts: Vec<_> = self
+            .requests
+            .extract_if(|_, r| now - r.sent >= 35_000)
+            .map(|(_, r)| r)
+            .collect();
+        for r in timeouts {
+            self.send(
+                r.guest,
+                Message::Rejected {
+                    reason: Rejection::Timeout,
+                },
+            );
         }
     }
 
-    fn register(&mut self, id: Id, now: i64) {
+    fn register(&mut self, id: Id, name: String, now: i64) {
         if self.codes.values().any(|r| r.host == id) || self.codes.len() >= 1_000_000 {
             return self.error(id, ErrorCode::BadRequest);
         }
@@ -71,6 +95,7 @@ impl Lobby {
             code.clone(),
             Registration {
                 host: id,
+                name,
                 expires_at,
             },
         );
@@ -80,15 +105,136 @@ impl Lobby {
     fn receive(&mut self, id: Id, msg: Message, now: i64) {
         self.expire(now);
         match msg {
-            Message::Register { .. } => self.register(id, now),
-            Message::Join { code, .. } if !self.codes.contains_key(&code) => {
-                self.error(id, ErrorCode::InvalidCode)
+            Message::Register { device_name } if !self.busy(id) => {
+                self.register(id, device_name, now)
+            }
+            Message::Join { code, device_name } if !self.busy(id) => {
+                self.join(id, code, device_name, now)
+            }
+            Message::Decision { request_id, accept } => self.decide(id, request_id, accept, now),
+            Message::Signal {
+                session_id,
+                payload,
+            } => {
+                if let Some(&(sid, peer)) = self.sessions.get(&id)
+                    && sid == session_id
+                {
+                    self.send(
+                        peer,
+                        Message::Signal {
+                            session_id,
+                            payload,
+                        },
+                    );
+                } else {
+                    self.error(id, ErrorCode::BadRequest);
+                }
+            }
+            Message::Leave { session_id }
+                if self
+                    .sessions
+                    .get(&id)
+                    .is_some_and(|(sid, _)| *sid == session_id) =>
+            {
+                self.leave(id, Departure::Left)
             }
             _ => self.error(id, ErrorCode::BadRequest),
         }
     }
 
+    fn busy(&self, id: Id) -> bool {
+        self.sessions.contains_key(&id)
+            || self.codes.values().any(|r| r.host == id)
+            || self.requests.values().any(|r| r.guest == id)
+    }
+
+    fn join(&mut self, guest: Id, code: String, guest_name: String, now: i64) {
+        let Some(reg) = self.codes.get(&code) else {
+            return self.error(guest, ErrorCode::InvalidCode);
+        };
+        let host = reg.host;
+        if self.requests.values().any(|r| r.host == host) {
+            return self.error(guest, ErrorCode::InvalidCode);
+        }
+        let request_id = Id::new_v4();
+        self.requests.insert(
+            request_id,
+            Request {
+                host,
+                guest,
+                code,
+                sent: now,
+            },
+        );
+        self.send(guest, Message::Pending);
+        self.send(
+            host,
+            Message::Request {
+                request_id,
+                guest_name,
+            },
+        );
+    }
+
+    fn decide(&mut self, host: Id, request_id: Id, accept: bool, now: i64) {
+        if self
+            .requests
+            .get(&request_id)
+            .is_none_or(|r| r.host != host)
+        {
+            return self.error(host, ErrorCode::BadRequest);
+        }
+        let Request {
+            guest, code, sent, ..
+        } = self.requests.remove(&request_id).unwrap();
+        if !accept {
+            let reason = if now - sent >= 30_000 {
+                Rejection::Timeout
+            } else {
+                Rejection::Rejected
+            };
+            return self.send(guest, Message::Rejected { reason });
+        }
+        let Some(reg) = self.codes.remove(&code) else {
+            return self.error(host, ErrorCode::CodeExpired);
+        };
+        if !self.peers.contains_key(&guest) {
+            return self.error(host, ErrorCode::InvalidCode);
+        }
+        let session_id = Id::new_v4();
+        self.sessions.insert(host, (session_id, guest));
+        self.sessions.insert(guest, (session_id, host));
+        self.send(
+            guest,
+            Message::Accepted {
+                session_id,
+                host_name: reg.name,
+            },
+        );
+        self.send(host, Message::Started { session_id });
+    }
+
+    fn cancel_requests(&mut self, host: Id) {
+        let pending: Vec<_> = self
+            .requests
+            .extract_if(|_, r| r.host == host)
+            .map(|(_, r)| r.guest)
+            .collect();
+        for guest in pending {
+            self.error(guest, ErrorCode::InvalidCode);
+        }
+    }
+
+    fn leave(&mut self, id: Id, reason: Departure) {
+        if let Some((session_id, peer)) = self.sessions.remove(&id) {
+            self.sessions.remove(&peer);
+            self.send(peer, Message::PeerLeft { session_id, reason });
+        }
+    }
+
     fn disconnect(&mut self, id: Id) {
+        self.leave(id, Departure::Disconnected);
+        self.cancel_requests(id);
         self.peers.remove(&id);
         self.codes.retain(|_, r| r.host != id);
     }

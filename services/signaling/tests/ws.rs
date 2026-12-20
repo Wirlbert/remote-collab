@@ -107,3 +107,126 @@ async fn unsupported_version_closes() {
     ));
     assert!(matches!(client.next().await, Some(Ok(Wire::Close(_)))));
 }
+
+use collab_core::protocol::{Departure, Payload, Rejection};
+use uuid::Uuid;
+
+async fn request(host: &mut Client, guest: &mut Client, code: &str) -> Uuid {
+    send(
+        guest,
+        M::Join {
+            code: code.into(),
+            device_name: "B".into(),
+        },
+    )
+    .await;
+    assert_eq!(recv(guest).await, M::Pending);
+    let M::Request {
+        request_id,
+        guest_name,
+    } = recv(host).await
+    else {
+        panic!()
+    };
+    assert_eq!(guest_name, "B");
+    request_id
+}
+
+#[tokio::test]
+async fn pair_relay_leave_and_disconnect() {
+    for reason in [Departure::Left, Departure::Disconnected] {
+        let (url, _) = server().await;
+        let mut host = open(&url).await;
+        let mut guest = open(&url).await;
+        let mut other = open(&url).await;
+        let code = register(&mut host).await;
+        let request_id = request(&mut host, &mut guest, &code).await;
+        send(
+            &mut host,
+            M::Decision {
+                request_id,
+                accept: true,
+            },
+        )
+        .await;
+        let M::Started { session_id } = recv(&mut host).await else {
+            panic!()
+        };
+        assert_eq!(
+            recv(&mut guest).await,
+            M::Accepted {
+                session_id,
+                host_name: "Host".into()
+            }
+        );
+        send(
+            &mut other,
+            M::Join {
+                code,
+                device_name: "C".into(),
+            },
+        )
+        .await;
+        assert!(matches!(
+            recv(&mut other).await,
+            M::Error {
+                code: ErrorCode::InvalidCode,
+                ..
+            }
+        ));
+        let signal = M::Signal {
+            session_id,
+            payload: Payload::Offer {
+                sdp: "opaque".into(),
+            },
+        };
+        send(&mut other, signal.clone()).await;
+        assert!(matches!(
+            recv(&mut other).await,
+            M::Error {
+                code: ErrorCode::BadRequest,
+                ..
+            }
+        ));
+        send(&mut host, signal.clone()).await;
+        assert_eq!(recv(&mut guest).await, signal);
+        if reason == Departure::Left {
+            send(&mut guest, M::Leave { session_id }).await;
+        } else {
+            drop(guest);
+        }
+        assert_eq!(recv(&mut host).await, M::PeerLeft { session_id, reason });
+    }
+}
+
+#[tokio::test]
+async fn reject_and_timeouts() {
+    let (url, clock) = server().await;
+    let mut host = open(&url).await;
+    let mut guest = open(&url).await;
+    let code = register(&mut host).await;
+    for elapsed in [0, 30_000, 35_000] {
+        let request_id = request(&mut host, &mut guest, &code).await;
+        clock.fetch_add(elapsed, Ordering::SeqCst);
+        if elapsed < 35_000 {
+            send(
+                &mut host,
+                M::Decision {
+                    request_id,
+                    accept: false,
+                },
+            )
+            .await;
+        }
+        assert_eq!(
+            recv(&mut guest).await,
+            M::Rejected {
+                reason: if elapsed == 0 {
+                    Rejection::Rejected
+                } else {
+                    Rejection::Timeout
+                }
+            }
+        );
+    }
+}
