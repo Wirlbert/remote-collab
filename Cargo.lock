@@ -923,8 +923,14 @@ dependencies = [
 name = "desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "capture",
+ "core",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
+ "transport",
 ]
 
 [[package]]

@@ -7,6 +7,12 @@ edition.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+collab-core.workspace = true
+capture.workspace = true
+transport.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
 tauri = { version = "2", features = [] }
 
 [features]

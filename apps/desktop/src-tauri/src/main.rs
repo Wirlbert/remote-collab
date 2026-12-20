@@ -1,7 +1,275 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use capture::EncoderKind;
+use collab_core::{
+    client::{self, Notice},
+    config::Config,
+    protocol::Payload,
+    session::{Event, State},
+};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use transport::{Host, StreamNotice};
+
+type CommandResult<T = ()> = Result<T, String>;
+
+#[derive(Default)]
+struct Session(Mutex<Option<UnboundedSender<Event>>>);
+
+impl Session {
+    fn send(&self, event: Event) -> CommandResult {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or("尚未開啟會話")?
+            .send(event)
+            .map_err(|_| "會話已結束".into())
+    }
+}
+
+fn config() -> CommandResult<Config> {
+    Config::path()
+        .and_then(|path| Config::load(&path))
+        .map_err(|e| e.to_string())
+}
+
+fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
+    let settings = config()?;
+    let start = match code {
+        None => Event::Share(settings.device_name.clone()),
+        Some(code) if code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()) => {
+            Event::Join(code, settings.device_name.clone())
+        }
+        Some(_) => return Err("請輸入六位數配對碼".into()),
+    };
+    let (tx, rx) = unbounded_channel();
+    let session = app.state::<Session>();
+    let mut slot = session.0.lock().unwrap();
+    if slot.as_ref().is_some_and(|tx| !tx.is_closed()) {
+        return Err("請先中斷目前會話".into());
+    }
+    *slot = Some(tx.clone());
+    drop(slot);
+    let (out, notices) = unbounded_channel();
+    let url = settings.signaling_url.clone();
+    tauri::async_runtime::spawn(async move {
+        client::run(&url, start, rx, out).await;
+    });
+    tauri::async_runtime::spawn(async move {
+        bridge(settings, tx, notices, move |name, payload| {
+            let _ = app.emit(name, payload);
+        })
+        .await;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn start_sharing(app: AppHandle) -> CommandResult {
+    begin(app, None)
+}
+#[tauri::command]
+fn join(app: AppHandle, code: String) -> CommandResult {
+    begin(app, Some(code))
+}
+#[tauri::command]
+fn stop_sharing(session: tauri::State<'_, Session>) -> CommandResult {
+    session.send(Event::Leave)
+}
+#[tauri::command]
+fn leave(session: tauri::State<'_, Session>) -> CommandResult {
+    session.send(Event::Leave)
+}
+#[tauri::command]
+fn respond_consent(session: tauri::State<'_, Session>, accept: bool) -> CommandResult {
+    session.send(Event::Consent(accept))
+}
+#[tauri::command]
+fn send_local_sdp(session: tauri::State<'_, Session>, sdp: String) -> CommandResult {
+    session.send(Event::Local(Payload::Answer { sdp }))
+}
+#[tauri::command]
+fn send_local_candidate(session: tauri::State<'_, Session>, payload: Payload) -> CommandResult {
+    if !matches!(payload, Payload::Candidate { .. }) {
+        return Err("無效的 ICE 候選".into());
+    }
+    session.send(Event::Local(payload))
+}
+#[tauri::command]
+fn report_ice(session: tauri::State<'_, Session>, status: String) -> CommandResult {
+    session.send(match status.as_str() {
+        "connected" | "completed" => Event::IceConnected,
+        "disconnected" => Event::IceDisconnected,
+        "failed" => Event::IceFailed,
+        "bye" => Event::Bye,
+        _ => return Err("未知連線狀態".into()),
+    })
+}
+
+async fn offer(settings: &Config, tx: &UnboundedSender<Event>) -> anyhow::Result<Host> {
+    let host = Host::new(settings.stun_servers.clone(), tx.clone()).await?;
+    match host.offer().await {
+        Ok(payload) => {
+            tx.send(Event::Local(payload))?;
+            Ok(host)
+        }
+        Err(e) => {
+            host.close().await;
+            Err(e)
+        }
+    }
+}
+
+async fn bridge(
+    settings: Config,
+    tx: UnboundedSender<Event>,
+    mut notices: UnboundedReceiver<Notice>,
+    emit: impl Fn(&str, Value),
+) {
+    let (media, mut updates) = unbounded_channel();
+    let mut host: Option<Host> = None;
+    let mut pipeline = None;
+    let mut current = State::Idle;
+    let mut encoder = None;
+    let publish = |state: &State, kind: Option<EncoderKind>| {
+        let mut ui = json!(state);
+        ui["signaling_url"] = json!(settings.signaling_url);
+        ui["stun_servers"] = json!(settings.stun_servers);
+        ui["encoder"] = json!(kind.map(|k| match k {
+            EncoderKind::Hardware => "硬體編碼",
+            EncoderKind::Software => "軟體編碼",
+        }));
+        emit("session://state", ui);
+    };
+    loop {
+        tokio::select! {
+            biased;
+            notice=notices.recv()=>match notice {
+                Some(Notice::State(state))=>{
+                    if matches!(state,State::Ended{..}) {drop(pipeline.take());}
+                    publish(&state,encoder);
+                    if let State::AwaitingConsent{guest_name,request_id,..}=&state {
+                        emit("session://consent-request",json!({"guestName":guest_name,"requestId":request_id}));
+                    }
+                    current=state;
+                }
+                Some(Notice::Connect(peer)) if peer.host=>{
+                    match offer(&settings,&tx).await{
+                        Ok(pc)=>host=Some(pc),
+                        Err(e)=>{eprintln!("Offer failed: {e:#}");let _=tx.send(Event::IceFailed);}
+                    }
+                }
+                Some(Notice::Connect(_))=>{}
+                Some(Notice::Deliver(payload))=>{
+                    if let Some(host)=host.as_mut(){
+                        if let Err(e)=host.remote(payload).await {eprintln!("Remote signal: {e:#}");let _=tx.send(Event::IceFailed);}
+                    } else if current.peer().is_some_and(|p|!p.host) {
+                        match payload {
+                            Payload::Offer{..}=>emit("webrtc://remote-sdp",json!(payload)),
+                            Payload::Candidate{..}=>emit("webrtc://remote-candidate",json!(payload)),
+                            Payload::Answer{..}=>{}
+                        }
+                    }
+                }
+                Some(Notice::StartCapture)=>{
+                    if let Some(host)=host.as_ref(){
+                        pipeline=Some(host.desktop(std::env::args().any(|a|a=="--force-software-encoder"),media.clone()));
+                    }
+                }
+                Some(Notice::Close)|None=>break,
+            },
+            Some(update)=updates.recv()=>match update {
+                StreamNotice::Encoder(kind)=>{encoder=Some(kind);publish(&current,encoder);}
+                StreamNotice::Failed(e)=>{eprintln!("Capture failed: {e}");let _=tx.send(Event::IceFailed);}
+            }
+        }
+    }
+    drop(pipeline);
+    if let Some(host) = host {
+        host.close().await;
+    }
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(Session::default())
+        .invoke_handler(tauri::generate_handler![
+            start_sharing,
+            stop_sharing,
+            join,
+            respond_consent,
+            leave,
+            send_local_sdp,
+            send_local_candidate,
+            report_ice
+        ])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                let _ = window.state::<Session>().send(Event::Leave);
+            }
+        })
         .run(tauri::generate_context!())
         .expect("failed to run RemoteCollab");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collab_core::session::Peer;
+
+    #[tokio::test]
+    async fn commands_and_notices() {
+        let (tx, mut rx) = unbounded_channel();
+        let session = Session(Mutex::new(Some(tx.clone())));
+        for event in [
+            Event::Consent(true),
+            Event::Local(Payload::Answer {
+                sdp: "answer".into(),
+            }),
+            Event::Leave,
+        ] {
+            session.send(event.clone()).unwrap();
+            assert_eq!(rx.recv().await, Some(event));
+        }
+        let (out, notices) = unbounded_channel();
+        out.send(Notice::State(State::AwaitingConsent {
+            request_id: Default::default(),
+            guest_name: "B".into(),
+            code: "123456".into(),
+            expires_at: 42,
+        }))
+        .unwrap();
+        out.send(Notice::State(State::Connecting {
+            peer: Peer {
+                host: false,
+                name: "A".into(),
+                session_id: Default::default(),
+            },
+        }))
+        .unwrap();
+        out.send(Notice::Deliver(Payload::Offer { sdp: "sdp".into() }))
+            .unwrap();
+        out.send(Notice::Deliver(Payload::Candidate {
+            candidate: "c".into(),
+            sdp_mid: None,
+            sdp_m_line_index: Some(0),
+        }))
+        .unwrap();
+        out.send(Notice::Close).unwrap();
+        let events = Mutex::new(Vec::new());
+        bridge(Config::default(), tx, notices, |name, data| {
+            events.lock().unwrap().push((name.to_owned(), data))
+        })
+        .await;
+        let log = events.into_inner().unwrap();
+        assert_eq!(log[0].1["status"], "AwaitingConsent");
+        assert_eq!(log[1].0, "session://consent-request");
+        assert_eq!(log[1].1["guestName"], "B");
+        assert_eq!(log[3].0, "webrtc://remote-sdp");
+        assert_eq!(log[4].0, "webrtc://remote-candidate");
+        assert_eq!(log[4].1["sdpMLineIndex"], 0);
+    }
 }

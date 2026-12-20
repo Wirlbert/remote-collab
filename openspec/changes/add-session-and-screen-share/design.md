@@ -42,7 +42,7 @@ Win32 / COM 的 `unsafe` 集中在 `crates/capture/src/platform/`（遵守 AGENT
 - 替代方案：
   - 兩端都 webrtc-rs + Rust 端 MF 解碼 + 自繪：控制力最高，但要自己做 jitter buffer、解碼、D3D 呈現，工作量大一個量級。
   - 兩端都用 libwebrtc（C++ 綁定）：建置複雜、二進位龐大。
-- 兩端之間的 SDP/ICE 仍經 Rust 信令客戶端轉送：Guest 的 Rust 端以 Tauri event 把遠端 SDP/candidate 交給前端、前端以 command 回傳本地 SDP/candidate。這讓會話狀態機只寫一份（在 `crates/core`）。
+- 兩端之間的 SDP/ICE 仍經 Rust 信令客戶端轉送：Guest 的 Rust 端以 Tauri event 把遠端 SDP/candidate 交給前端、前端以 command 回傳本地 SDP/candidate。前端也透過 `report_ice(status)` 回報 `connected`、`completed`、`disconnected`、`failed` 或控制通道的 `bye`。這讓會話狀態機只寫一份（在 `crates/core`）。
 
 ### D3. 信令協定 v1
 
