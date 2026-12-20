@@ -208,16 +208,22 @@ impl Lobby {
     }
 
     fn decide(&mut self, host: Id, request_id: Id, accept: bool, now: i64) {
-        if self
-            .requests
-            .get(&request_id)
-            .is_none_or(|r| r.host != host)
-        {
+        let Some(request) = self.requests.get(&request_id) else {
+            // A decision can cross a cancellation on the wire.
+            if self.codes.values().any(|r| r.host == host) {
+                return;
+            }
+            return self.error(host, ErrorCode::BadRequest);
+        };
+        if request.host != host {
             return self.error(host, ErrorCode::BadRequest);
         }
         let Request {
             guest, code, sent, ..
         } = self.requests.remove(&request_id).unwrap();
+        if !self.peers.contains_key(&guest) {
+            return self.send(host, Message::Cancelled { request_id });
+        }
         if !accept {
             self.failed_attempt(&code);
             let reason = if now - sent >= 30_000 {
@@ -230,9 +236,6 @@ impl Lobby {
         let Some(reg) = self.codes.remove(&code) else {
             return self.error(host, ErrorCode::CodeExpired);
         };
-        if !self.peers.contains_key(&guest) {
-            return self.error(host, ErrorCode::InvalidCode);
-        }
         let session_id = Id::new_v4();
         self.sessions.insert(host, (session_id, guest));
         self.sessions.insert(guest, (session_id, host));
@@ -267,6 +270,10 @@ impl Lobby {
     fn disconnect(&mut self, id: Id) {
         self.leave(id, Departure::Disconnected);
         self.cancel_requests(id);
+        let cancelled: Vec<_> = self.requests.extract_if(|_, r| r.guest == id).collect();
+        for (request_id, request) in cancelled {
+            self.send(request.host, Message::Cancelled { request_id });
+        }
         self.peers.remove(&id);
         self.codes.retain(|_, r| r.host != id);
     }

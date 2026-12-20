@@ -41,10 +41,16 @@ async fn two_clients_either_side_can_leave() {
         let (guest, mut b) = start(Event::Join(code, "B".into()));
         assert_eq!(next(&mut b).await, State::Joining);
         assert_eq!(next(&mut b).await, State::AwaitingHostApproval);
-        assert!(
-            matches!(next(&mut a).await,State::AwaitingConsent{guest_name,..} if guest_name=="B")
-        );
-        host.send(Event::Consent(true)).unwrap();
+        let State::AwaitingConsent {
+            request_id,
+            guest_name,
+            ..
+        } = next(&mut a).await
+        else {
+            panic!("expected consent prompt")
+        };
+        assert_eq!(guest_name, "B");
+        host.send(Event::Consent(request_id, true)).unwrap();
         assert!(matches!(next(&mut a).await, State::Approving { .. }));
         let a_peer = next(&mut a).await;
         let b_peer = next(&mut b).await;

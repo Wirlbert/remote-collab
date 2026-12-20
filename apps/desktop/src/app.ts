@@ -124,12 +124,14 @@ export function mount(root: HTMLElement, invoke: Command) {
   }
   function dismiss() {
     window.clearInterval(timer)
+    request = undefined
     if (dialog.open) dialog.close()
   }
   function respond(accept: boolean) {
-    if (!dialog.open) return
+    if (!dialog.open || !request) return
+    const requestId = request
     dismiss()
-    void send("respond_consent", { accept })
+    void send("respond_consent", { requestId, accept })
   }
   function consent(id: string, name: string) {
     if (id === request) return
@@ -181,5 +183,5 @@ export function mount(root: HTMLElement, invoke: Command) {
     else dismiss()
   }
   update({ status: "Idle" })
-  return { update, consent, error, remote }
+  return { update, error, remote }
 }

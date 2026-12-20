@@ -17,6 +17,8 @@ pub enum Message {
         request_id: Uuid,
         guest_name: String,
     },
+    #[serde(rename = "join.cancelled")]
+    Cancelled { request_id: Uuid },
     #[serde(rename = "host.decision")]
     Decision { request_id: Uuid, accept: bool },
     #[serde(rename = "join.accepted")]
@@ -116,6 +118,7 @@ mod tests {
             json!({"type":"guest.join","code":"001234","deviceName":"B"}),
             json!({"type":"join.pending"}),
             json!({"type":"join.request","requestId":id,"guestName":"B"}),
+            json!({"type":"join.cancelled","requestId":id}),
             json!({"type":"host.decision","requestId":id,"accept":true}),
             json!({"type":"join.accepted","sessionId":id,"hostName":"A"}),
             json!({"type":"session.started","sessionId":id}),

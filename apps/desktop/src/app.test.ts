@@ -45,6 +45,28 @@ test.each([true, false, null])("consent choice %s is sent once", choice => {
   expect(invoke).not.toHaveBeenCalled()
   if (choice !== null) document.getElementById(choice ? "allow" : "deny")!.click()
   vi.advanceTimersByTime(2_000)
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("respond_consent", { accept: choice ?? false })
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("respond_consent", { requestId: "id", accept: choice ?? false })
   expect(document.querySelector("dialog")!.open).toBe(false)
+})
+
+test("a cancelled request closes the prompt and stops its countdown", () => {
+  vi.useFakeTimers()
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, invoke)
+  const dialog = document.querySelector("dialog")!
+  ui.update({ status: "AwaitingConsent", request_id: "old", guest_name: "B" })
+  expect(dialog.open).toBe(true)
+  vi.advanceTimersByTime(29_000)
+  ui.update({ status: "WaitingForGuest", code: "021345" })
+  expect(dialog.open).toBe(false)
+  expect(document.querySelector("#code")?.textContent).toBe("021345")
+  expect(vi.getTimerCount()).toBe(0)
+  ui.update({ status: "AwaitingConsent", request_id: "next", guest_name: "C" })
+  vi.advanceTimersByTime(2_000)
+  expect(dialog.open).toBe(true)
+  expect(invoke).not.toHaveBeenCalled()
+  document.getElementById("allow")!.click()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("respond_consent", { requestId: "next", accept: true })
 })

@@ -38,7 +38,10 @@ pub enum State {
         expires_at: i64,
     },
     Approving {
+        request_id: Uuid,
         guest_name: String,
+        code: String,
+        expires_at: i64,
     },
     Joining,
     AwaitingHostApproval,
@@ -76,7 +79,7 @@ pub enum Event {
     Share(String),
     Join(String, String),
     Remote(Message),
-    Consent(bool),
+    Consent(Uuid, bool),
     Elapsed(Timer),
     IceConnected,
     IceDisconnected,
@@ -173,16 +176,46 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (
             AwaitingConsent {
                 request_id,
+                code,
+                expires_at,
+                ..
+            }
+            | Approving {
+                request_id,
+                code,
+                expires_at,
+                ..
+            },
+            Remote(M::Cancelled {
+                request_id: cancelled,
+            }),
+        ) if cancelled == *request_id => (
+            WaitingForGuest {
+                code: code.clone(),
+                expires_at: *expires_at,
+            },
+            vec![Cancel(Timer::Consent)],
+        ),
+        (
+            AwaitingConsent {
+                request_id,
                 guest_name,
                 code,
                 expires_at,
             },
-            e @ (Consent(_) | Elapsed(Timer::Consent)),
+            e @ (Consent(..) | Elapsed(Timer::Consent)),
         ) => {
-            let accept = e == Consent(true);
+            let accept = match e {
+                Consent(id, _) if id != *request_id => return (state, vec![]),
+                Consent(_, accept) => accept,
+                _ => false,
+            };
             let next = if accept {
                 Approving {
+                    request_id: *request_id,
                     guest_name: guest_name.clone(),
+                    code: code.clone(),
+                    expires_at: *expires_at,
                 }
             } else {
                 WaitingForGuest {
@@ -201,7 +234,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
                 ],
             )
         }
-        (Approving { guest_name }, Remote(M::Started { session_id })) => connect(Peer {
+        (Approving { guest_name, .. }, Remote(M::Started { session_id })) => connect(Peer {
             session_id,
             name: guest_name.clone(),
             host: true,
@@ -348,7 +381,7 @@ mod tests {
                     .is_empty()
             );
             step(
-                step(prompt, Consent(true)).0,
+                step(prompt, Consent(Uuid::nil(), true)).0,
                 Remote(M::Started { session_id }),
             )
         } else {
@@ -366,10 +399,41 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_only_clears_the_matching_request() {
+        let id = Uuid::nil();
+        let old = Uuid::new_v4();
+        let prompt = consent();
+        assert_eq!(
+            step(prompt.clone(), Consent(old, true)),
+            (prompt.clone(), vec![])
+        );
+        for state in [prompt, step(consent(), Consent(id, true)).0] {
+            assert_eq!(
+                step(state.clone(), Remote(M::Cancelled { request_id: old })),
+                (state.clone(), vec![])
+            );
+            assert_eq!(
+                step(state, Remote(M::Cancelled { request_id: id })),
+                (
+                    WaitingForGuest {
+                        code: "000123".into(),
+                        expires_at: 42
+                    },
+                    vec![Effect::Cancel(Timer::Consent)]
+                )
+            );
+        }
+    }
+
+    #[test]
     fn reject_or_timeout() {
         assert_eq!(Timer::Consent.seconds(), 30);
         for (action, reason, expected) in [
-            (Consent(false), Rejection::Rejected, R::Rejected),
+            (
+                Consent(Uuid::nil(), false),
+                Rejection::Rejected,
+                R::Rejected,
+            ),
             (Elapsed(Timer::Consent), Rejection::Timeout, R::Timeout),
         ] {
             let (s, fx) = step(consent(), action);

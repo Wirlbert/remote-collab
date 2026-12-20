@@ -84,8 +84,15 @@ fn leave(session: tauri::State<'_, Session>) -> CommandResult {
     session.send(Event::Leave)
 }
 #[tauri::command]
-fn respond_consent(session: tauri::State<'_, Session>, accept: bool) -> CommandResult {
-    session.send(Event::Consent(accept))
+fn respond_consent(
+    session: tauri::State<'_, Session>,
+    request_id: String,
+    accept: bool,
+) -> CommandResult {
+    session.send(Event::Consent(
+        request_id.parse().map_err(|_| "無效的請求識別碼")?,
+        accept,
+    ))
 }
 #[tauri::command]
 fn send_local_sdp(session: tauri::State<'_, Session>, sdp: String) -> CommandResult {
@@ -239,7 +246,7 @@ mod tests {
         let (tx, mut rx) = unbounded_channel();
         let session = Session(Mutex::new(Some(tx.clone())));
         for event in [
-            Event::Consent(true),
+            Event::Consent(Default::default(), true),
             Event::Local(Payload::Answer {
                 sdp: "answer".into(),
             }),

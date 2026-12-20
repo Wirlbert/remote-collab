@@ -320,3 +320,38 @@ async fn invalid_code_per_ip_rolling_window() {
     clock.fetch_add(60_000, Ordering::SeqCst);
     request(&mut host, &mut next, &code).await;
 }
+
+#[tokio::test]
+async fn guest_disconnect_cancels_consent_without_counting_a_failure() {
+    let (url, _) = server().await;
+    let mut host = open(&url).await;
+    let code = register(&mut host).await;
+    // Five cancellations would lock the code if they counted as failures.
+    for _ in 0..5 {
+        let mut guest = open(&url).await;
+        let request_id = request(&mut host, &mut guest, &code).await;
+        drop(guest);
+        assert_eq!(recv(&mut host).await, M::Cancelled { request_id });
+        // A late approval must not consume the code or end the host's session.
+        send(
+            &mut host,
+            M::Decision {
+                request_id,
+                accept: true,
+            },
+        )
+        .await;
+    }
+    let mut next = open(&url).await;
+    let request_id = request(&mut host, &mut next, &code).await;
+    send(
+        &mut host,
+        M::Decision {
+            request_id,
+            accept: true,
+        },
+    )
+    .await;
+    assert!(matches!(recv(&mut host).await, M::Started { .. }));
+    assert!(matches!(recv(&mut next).await, M::Accepted { .. }));
+}

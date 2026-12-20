@@ -55,6 +55,7 @@ WebSocket + JSON，每則訊息都有 `v`（協定版本，目前 `1`）與 `typ
 | Guest→S | `guest.join` | `code: string`, `deviceName: string` |
 | S→Guest | `join.pending` | — |
 | S→Host | `join.request` | `requestId: string(uuid)`, `guestName: string` |
+| S→Host | `join.cancelled` | `requestId: string(uuid)`（等待同意的 Guest 已斷線） |
 | Host→S | `host.decision` | `requestId: string`, `accept: bool` |
 | S→Guest | `join.accepted` | `sessionId: string(uuid)`, `hostName: string`（供 Guest 顯示對方裝置名稱） |
 | S→Host | `session.started` | `sessionId: string` |
@@ -68,6 +69,7 @@ WebSocket + JSON，每則訊息都有 `v`（協定版本，目前 `1`）與 `typ
 - 配對碼 6 位數字，用 `rand` 的 CSPRNG 產生，避免與現存碼碰撞；10 分鐘過期；配對成功即作廢。
 - 每個配對碼累計 5 次錯誤 `guest.join`（已知碼遭拒、請求逾時或已有請求時重複加入均按該 Host 計數，錯誤碼無法對應到 Host 時，以「來源 IP 每分鐘 10 次」限流）→ 作廢並送 Host `error{code:"code_locked"}`。
 - 同意逾時由 Host 客戶端計 30 秒後送 `accept:false`；伺服器另設 35 秒保底逾時，送 Guest `join.rejected{reason:"timeout"}`。
+- Guest 等待同意時斷線，伺服器清除請求並通知 Host，不計失敗次數，保留原配對碼與期限。仍在等待配對的 Host 若送來已撤銷的決定，伺服器忽略該決定。
 - 伺服器只轉送 `signal`，不解讀 SDP；媒體永不經過伺服器。
 
 Offer 由 Host 建立（sendonly video + `control` DataChannel），Guest 回 answer（recvonly）。
@@ -78,6 +80,7 @@ Offer 由 Host 建立（sendonly video + `control` DataChannel），Guest 回 an
 `EndReason = UserLeft | PeerLeft | NetworkLost | Rejected | Timeout | IceFailed | SignalingUnreachable | InvalidCode | CodeLocked`。Host 允許後先進入 `Approving`，收到對應的 `session.started` 才進入 `Connecting`，防止未同意就開始協商。
 狀態機為純函式 `(State, Event) -> (State, Vec<Effect>)`，副作用（送訊息、啟停擷取）由外層執行，方便單元測試涵蓋每個 scenario。
 UI 只訂閱狀態變化（Tauri event `session://state`）。
+Host 在 `AwaitingConsent` 或 `Approving` 收到相符的 `join.cancelled` 時，關閉對話框、取消倒數並回到 `WaitingForGuest`。前端回覆 `respond_consent(requestId, accept)` 時也要比對請求 ID，避免舊操作影響下一位 Guest。
 
 斷線判定：ICE 狀態 `disconnected` 持續 10 秒或 `failed` → `NetworkLost`；ICE 20 秒內未 `connected` → `IceFailed`；`control` DataChannel 每 2 秒心跳，收到 `{"t":"bye"}` 立即 `PeerLeft`（比等信令更快，滿足 2 秒內通知）。
 
