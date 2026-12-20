@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod control;
+mod shortcut;
 use capture::EncoderKind;
 use collab_core::{
     client::{self, Notice},
@@ -62,9 +63,16 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
         client::run(&url, start, rx, out).await;
     });
     tauri::async_runtime::spawn(async move {
-        bridge(settings, tx, notices, control, move |name, payload| {
-            let _ = app.emit(name, payload);
-        })
+        bridge(
+            settings,
+            tx,
+            notices,
+            control,
+            |control| shortcut::Registration::register(&app, control),
+            |name, payload| {
+                let _ = app.emit(name, payload);
+            },
+        )
         .await;
     });
     Ok(())
@@ -149,6 +157,7 @@ async fn bridge(
     tx: UnboundedSender<Event>,
     mut notices: UnboundedReceiver<Notice>,
     control: Control,
+    register: impl Fn(Control) -> Option<shortcut::Registration>,
     emit: impl Fn(&str, Value),
 ) {
     let (media, mut updates) = unbounded_channel();
@@ -156,6 +165,7 @@ async fn bridge(
     let mut pipeline = None;
     let (feedback, mut input_notices) = unbounded_channel();
     let mut worker: Option<Worker> = None;
+    let mut shortcut = None;
     let mut current = State::Idle;
     let mut encoder = None;
     let publish = |state: &State, kind: Option<EncoderKind>| {
@@ -175,11 +185,14 @@ async fn bridge(
                 Some(Notice::State(state))=>{
                     if matches!(state,State::Ended{..}) {
                         control.disconnect();
+                        drop(shortcut.take());
                         drop(worker.take());
                         drop(pipeline.take());
                     } else if matches!(state,State::Connected{..}) && !matches!(current,State::Connected{..})
                         && let Some(worker)=&worker {
                         worker.connect(&control);
+                        shortcut=register(control.clone());
+                        emit("session://shortcut",json!({"available":shortcut.is_some()}));
                         emit("session://control",json!({"enabled":false}));
                     }
                     publish(&state,encoder);
@@ -235,6 +248,7 @@ async fn bridge(
         }
     }
     control.disconnect();
+    drop(shortcut);
     drop(worker);
     drop(pipeline);
     if let Some(host) = host {
@@ -258,6 +272,7 @@ fn save_config(settings: Config) -> CommandResult {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
             set_control,
@@ -331,6 +346,7 @@ mod tests {
             tx,
             notices,
             Control::default(),
+            |_| None,
             |name, data| events.lock().unwrap().push((name.to_owned(), data)),
         )
         .await;

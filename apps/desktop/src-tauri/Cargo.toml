@@ -14,6 +14,7 @@ transport.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
+tauri-plugin-global-shortcut = "2"
 tauri = { version = "2", features = [] }
 
 [features]

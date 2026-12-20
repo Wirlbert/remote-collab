@@ -15,7 +15,7 @@
 
 - [x] 3.1 `crates/transport`：Host 建立 label 為 `input`、`ordered: true` 的 DataChannel，收到的文字訊息轉交給呼叫端提供的 `std::sync::mpsc::Sender<String>`；新增經 `control` 通道送出 `control`/`input.blocked` 的方法；驗證：擴充 `crates/transport/tests/loopback.rs`：Guest 端（webrtc-rs 模擬）收到 `input` 通道且為有序，送出的訊息依序抵達 Host 的接收端，Host 送出的 `{"t":"control","enabled":true}` 抵達 Guest 的 `control` 通道
 - [x] 3.2 `apps/desktop/src-tauri`：每個 Host 連線建立注入執行緒與控制旗標（新連線重設為關）、`set_control` 指令、`session://control` 事件、收回時送 `Revoke` 與 `control` 訊息、結束分享時收回並結束執行緒、`input.blocked` 轉送給 Guest；驗證：把旗標/執行緒的生命週期抽成可測的結構，`cargo test -p desktop` 新增「新連線預設關閉」「關閉後注入命令被丟棄」「結束分享會收回並停止執行緒」三項測試
-- [ ] 3.3 全域快捷鍵：加入 `tauri-plugin-global-shortcut`，Host 連線中註冊 `Ctrl+Alt+F12` 收回控制、連線結束時解除；註冊失敗時 emit 事件讓 Host UI 顯示「收回快捷鍵無法使用」；驗證：`cargo clippy`/`cargo test -p desktop` 通過，快捷鍵處理函式以單元測試確認會呼叫收回流程（實際按鍵在 5.2 手動驗證）
+- [x] 3.3 全域快捷鍵：加入 `tauri-plugin-global-shortcut`，Host 連線中註冊 `Ctrl+Alt+F12` 收回控制、連線結束時解除；註冊失敗時 emit 事件讓 Host UI 顯示「收回快捷鍵無法使用」；驗證：`cargo clippy`/`cargo test -p desktop` 通過，快捷鍵處理函式以單元測試確認會呼叫收回流程（實際按鍵在 5.2 手動驗證）
 
 ## 4. 前端
 
