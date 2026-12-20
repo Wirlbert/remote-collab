@@ -41,7 +41,7 @@ services/signaling-worker/
 - 使用 `this.ctx.acceptWebSocket(server, [peerId])`（Hibernation API），在 `webSocketMessage` / `webSocketClose` / `webSocketError` 處理事件；DO 休眠後記憶體會清空，因此：
   - 每條連線的身分以 `ws.serializeAttachment({ peerId, ip, role, code?, sessionId? })` 保存，喚醒後以 `deserializeAttachment()` 取回。
   - 協定狀態存在 DO 內建 SQLite（`this.ctx.storage.sql`），建表於 constructor 中以 `CREATE TABLE IF NOT EXISTS`：
-    - `codes(code TEXT PK, host TEXT, expires_at INT, failures INT)`
+    - `codes(code TEXT PK, host TEXT, host_name TEXT, expires_at INT, failures INT)`（保留 `join.accepted` 所需的 Host 名稱，避免休眠後遺失）
     - `requests(request_id TEXT PK, code TEXT, host TEXT, guest TEXT, guest_name TEXT, deadline INT)`
     - `sessions(session_id TEXT PK, host TEXT, guest TEXT)`
     - `ip_failures(ip TEXT, at INT)`（滾動一分鐘窗口，查詢時刪除過期列）
