@@ -4462,6 +4462,8 @@ dependencies = [
  "anyhow",
  "capture",
  "core",
+ "input",
+ "serde_json",
  "tokio",
  "uuid",
  "webrtc",

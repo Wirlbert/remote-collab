@@ -1,4 +1,5 @@
 use super::*;
+use input::protocol::{Notice, Reason};
 use tokio::time::{Duration, sleep};
 use webrtc::{
     data_channel::data_channel_state::RTCDataChannelState,
@@ -9,6 +10,7 @@ pub fn install(
     pc: &RTCPeerConnection,
     channel: &Arc<RTCDataChannel>,
     events: UnboundedSender<Event>,
+    enabled: Arc<tokio::sync::Mutex<bool>>,
 ) {
     let ice = events.clone();
     pc.on_ice_connection_state_change(Box::new(move |state| {
@@ -26,6 +28,10 @@ pub fn install(
     let weak = Arc::downgrade(channel);
     channel.on_open(Box::new(move || {
         Box::pin(async move {
+            if let Some(dc) = weak.upgrade() {
+                let value = enabled.lock().await;
+                let _ = send(&dc, Notice::Control { enabled: *value }).await;
+            }
             tokio::spawn(async move {
                 loop {
                     sleep(Duration::from_secs(2)).await;
@@ -52,7 +58,39 @@ pub fn install(
     }));
 }
 
+async fn send(dc: &RTCDataChannel, message: Notice) -> Result<()> {
+    dc.send_text(serde_json::to_string(&message)?).await?;
+    Ok(())
+}
 impl Host {
+    pub fn forward_input(&self, tx: std::sync::mpsc::Sender<String>) {
+        self.on_input(move |text| {
+            let _ = tx.send(text);
+        });
+    }
+    pub fn on_input(&self, receive: impl Fn(String) + Send + Sync + 'static) {
+        self.input.on_message(Box::new(move |msg| {
+            if msg.is_string
+                && let Ok(text) = std::str::from_utf8(&msg.data)
+            {
+                receive(text.to_owned());
+            }
+            Box::pin(async {})
+        }));
+    }
+    pub async fn set_control(&self, enabled: bool) -> Result<()> {
+        // Serialize changes with the initial notice if ICE connects before SCTP opens.
+        let mut value = self.enabled.lock().await;
+        *value = enabled;
+        if self.control.ready_state() == RTCDataChannelState::Open {
+            send(&self.control, Notice::Control { enabled }).await?;
+        }
+        Ok(())
+    }
+    pub async fn input_blocked(&self, reason: Reason) -> Result<()> {
+        send(&self.control, Notice::Blocked { reason }).await
+    }
+
     pub async fn close(&self) {
         if self.control.ready_state() == RTCDataChannelState::Open {
             let _ = self.control.send_text(r#"{"t":"bye"}"#).await;

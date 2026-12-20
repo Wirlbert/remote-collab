@@ -135,10 +135,18 @@ async fn control_heartbeat_and_close() -> Result<()> {
     let (tx, mut events) = unbounded_channel();
     let host = Host::new(vec![], tx).await?;
     let guest = receiver().await?;
+    let (input_tx, input_rx) = std::sync::mpsc::channel();
+    host.forward_input(input_tx);
+    let (channels, mut inputs) = unbounded_channel();
     let (tx, mut messages) = unbounded_channel();
     guest.on_data_channel(Box::new(move |dc| {
         let messages = tx.clone();
+        let channels = channels.clone();
         Box::pin(async move {
+            if dc.label() == "input" {
+                let _ = channels.send(dc);
+                return;
+            }
             assert_eq!(dc.label(), "control");
             dc.on_message(Box::new(move |msg| {
                 let _ = messages.send(msg.data);
@@ -147,6 +155,45 @@ async fn control_heartbeat_and_close() -> Result<()> {
         })
     }));
     pair(&host, &guest).await?;
+    let input = timeout(Duration::from_secs(4), inputs.recv())
+        .await?
+        .unwrap();
+    assert!(input.ordered());
+    assert_eq!(input.max_retransmits(), None);
+    assert_eq!(
+        timeout(Duration::from_secs(4), messages.recv())
+            .await?
+            .unwrap()
+            .as_ref(),
+        br#"{"t":"control","enabled":false}"#
+    );
+    host.set_control(true).await?;
+    host.input_blocked(input::protocol::Reason::OwnWindow)
+        .await?;
+    for expected in [
+        r#"{"t":"control","enabled":true}"#,
+        r#"{"t":"input.blocked","reason":"own-window"}"#,
+    ] {
+        assert_eq!(
+            timeout(Duration::from_secs(1), messages.recv())
+                .await?
+                .unwrap()
+                .as_ref(),
+            expected.as_bytes()
+        );
+    }
+    for text in ["first", "second", "third"] {
+        input.send_text(text).await?;
+    }
+    tokio::task::spawn_blocking(move || {
+        for expected in ["first", "second", "third"] {
+            assert_eq!(
+                input_rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                expected
+            );
+        }
+    })
+    .await?;
     assert_eq!(
         timeout(Duration::from_secs(4), messages.recv())
             .await?

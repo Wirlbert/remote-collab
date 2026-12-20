@@ -15,6 +15,7 @@ edition = "2024"
 
 [workspace.dependencies]
 collab-core = { package = "core", path = "crates/core" }
+input = { path = "crates/input" }
 capture = { path = "crates/capture" }
 transport = { path = "crates/transport" }
 serde = { version = "1", features = ["derive"] }

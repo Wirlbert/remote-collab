@@ -10,5 +10,8 @@ tokio.workspace = true
 webrtc = "0.14"
 capture.workspace = true
 
+input.workspace = true
+serde_json.workspace = true
+
 [dev-dependencies]
 uuid.workspace = true

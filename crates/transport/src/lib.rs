@@ -29,6 +29,8 @@ pub struct Host {
     pub track: Arc<TrackLocalStaticSample>,
     pub sender: Arc<RTCRtpSender>,
     pub control: Arc<RTCDataChannel>,
+    input: Arc<RTCDataChannel>,
+    enabled: Arc<tokio::sync::Mutex<bool>>,
     pending: Vec<RTCIceCandidateInit>,
 }
 
@@ -90,12 +92,26 @@ impl Host {
             .await?;
         let sender = transceiver.sender().await;
         let control = pc.create_data_channel("control", None).await?;
-        control::install(&pc, &control, lifecycle);
+        let input = pc
+            .create_data_channel(
+                "input",
+                Some(
+                    webrtc::data_channel::data_channel_init::RTCDataChannelInit {
+                        ordered: Some(true),
+                        ..Default::default()
+                    },
+                ),
+            )
+            .await?;
+        let enabled = Arc::new(tokio::sync::Mutex::new(false));
+        control::install(&pc, &control, lifecycle, enabled.clone());
         Ok(Self {
             pc,
             track,
             sender,
             control,
+            input,
+            enabled,
             pending: Vec::new(),
         })
     }
