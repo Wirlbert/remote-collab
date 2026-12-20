@@ -14,7 +14,7 @@
 
 ## 3. 信令伺服器（services/signaling）
 
-- [ ] 3.1 以 axum 實作 WebSocket 端點 `/ws`、Host 註冊與 6 位數配對碼（CSPRNG、不碰撞、10 分鐘過期、成功即作廢）；驗證：`cargo test -p signaling` 整合測試啟動伺服器並驗證註冊、過期（以可注入時鐘測試）
+- [x] 3.1 以 axum 實作 WebSocket 端點 `/ws`、Host 註冊與 6 位數配對碼（CSPRNG、不碰撞、10 分鐘過期、成功即作廢）；驗證：`cargo test -p signaling` 整合測試啟動伺服器並驗證註冊、過期（以可注入時鐘測試）
 - [ ] 3.2 實作 `guest.join` / `join.request` / `host.decision` / 35 秒保底逾時 / `signal` 轉送 / `session.leave` / `peer.left`（WebSocket 斷線時送 `reason:"disconnected"`）；驗證：整合測試以兩個客戶端跑完整流程與拒絕、逾時、斷線
 - [ ] 3.3 實作暴力嘗試防護（每碼 5 次錯誤作廢並通知 Host、每 IP 每分鐘 10 次限流），錯誤碼 3 秒內回應；驗證：整合測試覆蓋 `code_locked` 與 `invalid_code`
 - [ ] 3.4 加入 CLI 參數（`--bind 0.0.0.0:8787`）與 `services/signaling/README.md`（含區網離線部署與 wss 反向代理說明）；驗證：`cargo run -p signaling -- --bind 127.0.0.1:8787` 啟動後依 README 指令可連上
