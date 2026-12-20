@@ -29,3 +29,9 @@
 - [ ] 5.2 [手動驗證] 單機雙開：Guest 在 Host 主螢幕上操作記事本（點擊、拖曳選取、滾輪、注音輸入「你好」、Backspace、Ctrl+C/V、關閉按鈕）；同時 Host 在另一個視窗打字，確認雙方文字互不干擾、Host 游標與前景不變；拖曳標題列被擋並提示；點擊 RemoteCollab 視窗被擋並提示；Host 最小化後按 `Ctrl+Alt+F12` 收回（待手動驗證：依 docs/manual-test/guest-input.md §5.2 雙開配對，測試記事本、注音、拖曳、拒絕提示與最小化快捷鍵，於互動桌面比對實體游標及前景）
 - [ ] 5.3 [手動驗證] 相容性：以系統管理員執行的命令提示字元（顯示 elevated 提示）、「設定」App（顯示 uwp 提示）、檔案總管、Edge/Chrome、VS Code 各試點擊與打字，結果記錄在 `docs/manual-test/guest-input.md`，必要時調整 design D5 的 UWP 名單（待手動驗證：依 docs/manual-test/guest-input.md §5.3 逐一測試系統管理員視窗、設定、檔案總管、瀏覽器及 VS Code，記錄版本、提示與輸入結果）
 - [ ] 5.4 [手動驗證] 雙機經公開信令：另一台電腦的 Guest 取得控制、操作 Host 的記事本與檔案總管，Host 隨時收回；記錄體感延遲（待手動驗證：依 docs/manual-test/guest-input.md §5.4 以兩台電腦配對，驗證同時輸入、焦點隔離、檔案總管與三種收回方式，記錄通知時間及體感延遲）
+
+## 6. 審查修正（review.md 第 1 輪 WARNING）
+
+- [ ] 6.1 滾輪不經 `WM_NCHITTEST`（design D3 第 5 點）：`crates/input/src/injector.rs` 的 `Mouse::Wheel` 直接送給 `window_at(p)`（或 capture），只做分類檢查，`hit_test` 結果為 `Ignore`/`Unsupported` 時仍送出；驗證：`injector::tests` 新增「hit = Ignore（捲軸）時滾輪仍送出且不回報 blocked」與「分類為 elevated 時滾輪被擋並回報 elevated」兩項測試
+- [ ] 6.2 捲軸、選單列、系統選單的點擊回報 `nonclient`（design D3 第 3 點）：`platform/mod.rs` 的 hit test 把 `HTVSCROLL`/`HTHSCROLL`/`HTMENU`/`HTSYSMENU` 對應到 `Hit::Unsupported`（或新的 variant，行為與 `Unsupported` 相同：按下即回報 `nonclient`、不送訊息），並把 Guest 端 `nonclient` 提示文字改為 design D7 的新文字；同步更新 `docs/testing-guide.md` 已知限制與 `docs/manual-test/guest-input.md` 的預期提示；驗證：`injector::tests` 新增「按下捲軸回報 nonclient 且不送任何滑鼠訊息」測試，Vitest 更新提示文字斷言
+- [ ] 6.3 通知送不出去不等於斷線：`apps/desktop/src-tauri/src/main.rs` 中 `InputNotice::Blocked` 送出失敗時只記錄 log（同一錯誤每 10 秒最多一次），不再送 `Event::IceFailed`；`InputNotice::Control` 送出失敗維持現行處理（結束會話）。把判斷抽成可測的純函式；驗證：`cargo test -p desktop` 新增「blocked 通知失敗不結束會話」「control 通知失敗結束會話」兩項測試

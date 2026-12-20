@@ -69,9 +69,10 @@ Host → Guest，沿用 `control` 通道（不帶 `v`，與現有 `ping`/`bye` �
    - `HTCLIENT`：`ScreenToClient` 後 `PostMessageW` `WM_MOUSEMOVE`/`WM_{L,M,R}BUTTON{DOWN,UP}`，`wParam` = 目前按住的 `MK_*`，`lParam` = 有號 16 位元 client 座標。
    - `HTCLOSE`：在放開時 `PostMessageW(root, WM_SYSCOMMAND, SC_CLOSE, 0)`；`HTMINBUTTON`：`SC_MINIMIZE`。這兩者不會啟用視窗。
    - `HTCAPTION` 按下後移動超過 4 px、`HTLEFT`…`HTBOTTOMRIGHT`、`HTMAXBUTTON`：回報 `nonclient`，不送任何訊息。（`WM_NCLBUTTONDOWN` 會進入系統的移動/縮放模態迴圈並追蹤實體游標；最大化會啟用視窗搶前景。）
+   - `HTVSCROLL`/`HTHSCROLL`/`HTMENU`/`HTSYSMENU`（捲軸、選單列、系統選單）按下：回報 `nonclient`，不送任何訊息（`WM_NC*` 訊息會啟用視窗或進入模態迴圈，見上）。
    - `HTCAPTION` 單純點擊、`HTNOWHERE`/`HTTRANSPARENT`/`HTERROR`：忽略。
 4. 雙擊：同一視窗、`GetDoubleClickTime()` 內、位移不超過 `SM_CXDOUBLECLK`/`SM_CYDOUBLECLK` 的第二次按下，若視窗類別有 `CS_DBLCLKS`，改送 `WM_LBUTTONDBLCLK`（中/右鍵同理）。系統只會替真實輸入合成雙擊訊息，所以由 Host 自行判斷。
-5. 滾輪：`PostMessageW(target, WM_MOUSEWHEEL / WM_MOUSEHWHEEL)`，`lParam` 為螢幕座標，`HIWORD(wParam)` = delta。
+5. 滾輪：`PostMessageW(target, WM_MOUSEWHEEL / WM_MOUSEHWHEEL)`，`lParam` 為螢幕座標，`HIWORD(wParam)` = delta。滾輪**不做** `WM_NCHITTEST` 判斷：游標停在捲軸等非客戶區時照樣送給 `WindowFromPoint` 的視窗（分類仍須通過），因為標準控制項會自行依 `lParam` 的螢幕座標處理。
 6. 移動只在座標改變時送出；Guest 端以 `requestAnimationFrame` 合併，約每秒 60 則。
 
 **禁止使用**：`SendInput`、`mouse_event`、`keybd_event`、`SetCursorPos`、`SetForegroundWindow`、`SetFocus`、`SetActiveWindow`、`BringWindowToTop`、`AttachThreadInput`、`SwitchToThisWindow`。`crates/input` 以一個測試掃描自身原始碼，出現這些識別字就失敗。
@@ -118,7 +119,7 @@ Host → Guest，沿用 `control` 通道（不帶 `v`，與現有 `ping`/`bye` �
 - `input.blocked` 依原因顯示提示文字，同一原因 3 秒內最多一次：
   - `elevated`：「此視窗以較高權限執行，無法遠端操作」
   - `uwp`：「此類型的視窗（市集/新式 App）目前無法遠端操作」
-  - `nonclient`：「目前不支援移動或調整視窗大小」
+  - `nonclient`：「目前不支援視窗框線上的操作（移動、調整大小、捲軸、選單列），請改用滾輪或鍵盤」
   - `own-window`：「無法操作遠端協作程式本身」
   - `no-target`：「請先點擊要輸入的視窗」
 - 接受 label 為 `input` 的 DataChannel（目前會被關閉）。
