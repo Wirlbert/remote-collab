@@ -1,0 +1,291 @@
+use crate::protocol::{Button, Input, Key, Reason, Shortcut};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+pub type Win = usize;
+pub type Point = (i32, i32);
+pub type Posted = Result<(), Reason>;
+
+pub struct Policy {
+    pub block_own_process: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Client,
+    Close,
+    Minimize,
+    Caption,
+    Unsupported,
+    Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mouse {
+    Move,
+    Down(Button),
+    Double(Button),
+    Up(Button),
+    Wheel(i32, i32),
+}
+
+pub struct Rect {
+    pub origin: Point,
+    pub width: i32,
+    pub height: i32,
+}
+impl Rect {
+    fn point(&self, x: f64, y: f64) -> Point {
+        (
+            self.origin.0 + (x * f64::from(self.width - 1)).round() as i32,
+            self.origin.1 + (y * f64::from(self.height - 1)).round() as i32,
+        )
+    }
+}
+
+pub trait Desktop {
+    fn monitor_rect(&self) -> Option<Rect>;
+    fn window_at(&self, p: Point) -> Option<Win>;
+    fn root(&self, w: Win) -> Win;
+    fn is_window(&self, w: Win) -> bool;
+    fn classify(&mut self, w: Win, policy: &Policy) -> Posted;
+    fn hit_test(&self, w: Win, p: Point) -> Hit;
+    fn double_click_policy(&self, w: Win) -> Option<(Duration, Point)>;
+    fn post_mouse(&mut self, w: Win, p: Point, event: Mouse, held: &[Button]) -> Posted;
+    fn system_command(&mut self, w: Win, hit: Hit) -> Posted;
+    fn post_char(&mut self, w: Win, c: char) -> Posted;
+    fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted;
+    fn edit_command(&mut self, w: Win, command: Shortcut) -> Posted;
+}
+
+pub struct Injector<D> {
+    desktop: D,
+    policy: Policy,
+    enabled: Arc<AtomicBool>,
+    capture: Option<Win>,
+    keyboard: Option<Win>,
+    buttons: Vec<Button>,
+    keys: Vec<Key>,
+    last_click: Option<(Win, Button, Point, Instant)>,
+    frame_press: Option<(Win, Button, Hit, Point)>,
+    position: Option<Point>,
+    reports: HashMap<Reason, Instant>,
+}
+
+impl<D: Desktop> Injector<D> {
+    pub fn new(desktop: D, policy: Policy, enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            desktop,
+            policy,
+            enabled,
+            capture: None,
+            keyboard: None,
+            buttons: vec![],
+            keys: vec![],
+            last_click: None,
+            frame_press: None,
+            position: None,
+            reports: HashMap::new(),
+        }
+    }
+    fn allowed(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+    fn check(&mut self, w: Win) -> Posted {
+        if !self.desktop.is_window(w) {
+            return Err(Reason::NoTarget);
+        }
+        self.desktop.classify(w, &self.policy)
+    }
+    pub fn inject(&mut self, input: Input, now: Instant) -> Option<Reason> {
+        if !self.allowed() {
+            return None;
+        }
+        let reason = self.dispatch(input, now).err()?;
+        if self
+            .reports
+            .get(&reason)
+            .is_some_and(|then| now.duration_since(*then) < Duration::from_secs(3))
+        {
+            return None;
+        }
+        self.reports.insert(reason, now);
+        Some(reason)
+    }
+    fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
+        match input {
+            Input::Release => {
+                self.release();
+                Ok(())
+            }
+            Input::Move { x, y } => self.mouse(x, y, Mouse::Move, now),
+            Input::Button { x, y, button, down } => self.mouse(
+                x,
+                y,
+                if down {
+                    Mouse::Down(button)
+                } else {
+                    Mouse::Up(button)
+                },
+                now,
+            ),
+            Input::Wheel { x, y, dx, dy } => self.mouse(x, y, Mouse::Wheel(dx, dy), now),
+            other => {
+                let w = self.keyboard.ok_or(Reason::NoTarget)?;
+                self.check(w)?;
+                if !self.allowed() {
+                    return Ok(());
+                }
+                match other {
+                    Input::Key { code, down } => {
+                        self.desktop.post_key(w, code, down)?;
+                        self.keys.retain(|k| *k != code);
+                        if down {
+                            self.keys.push(code)
+                        }
+                        Ok(())
+                    }
+                    Input::Text { text } => {
+                        for c in text.chars() {
+                            if !self.allowed() {
+                                break;
+                            }
+                            self.desktop.post_char(w, c)?;
+                        }
+                        Ok(())
+                    }
+                    Input::Shortcut { name } => self.desktop.edit_command(w, name),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+    fn mouse(&mut self, x: f64, y: f64, mut event: Mouse, now: Instant) -> Posted {
+        let p = self
+            .desktop
+            .monitor_rect()
+            .ok_or(Reason::NoTarget)?
+            .point(x, y);
+        if self.position.replace(p) == Some(p) && event == Mouse::Move {
+            return Ok(());
+        }
+        if let Some((w, button, hit, start)) = self.frame_press {
+            if event == Mouse::Up(button) {
+                self.frame_press = None;
+                if matches!(hit, Hit::Close | Hit::Minimize) && self.desktop.window_at(p) == Some(w)
+                {
+                    self.check(w)?;
+                    if self.desktop.hit_test(w, p) == hit && self.allowed() {
+                        return self.desktop.system_command(self.desktop.root(w), hit);
+                    }
+                }
+            }
+            if hit == Hit::Caption && (p.0.abs_diff(start.0) > 4 || p.1.abs_diff(start.1) > 4) {
+                return Err(Reason::Nonclient);
+            }
+            return Ok(());
+        }
+        let w = self
+            .capture
+            .or_else(|| self.desktop.window_at(p))
+            .ok_or(Reason::NoTarget)?;
+        self.check(w)?;
+        if self.capture.is_none() {
+            let hit = self.desktop.hit_test(w, p);
+            if hit != Hit::Client {
+                if let Mouse::Down(b) = event {
+                    self.frame_press = Some((w, b, hit, p));
+                    if hit == Hit::Unsupported {
+                        return Err(Reason::Nonclient);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        if !self.allowed() {
+            return Ok(());
+        }
+        match event {
+            Mouse::Down(b) => {
+                if self.buttons.contains(&b) {
+                    return Ok(());
+                }
+                if self.keyboard != Some(w) {
+                    self.release_keys();
+                    self.keyboard = None;
+                }
+                let double = self.last_click.is_some_and(|(last, button, pos, at)| {
+                    last == w
+                        && button == b
+                        && self
+                            .desktop
+                            .double_click_policy(w)
+                            .is_some_and(|(delay, (dx, dy))| {
+                                now.duration_since(at) <= delay
+                                    && p.0.abs_diff(pos.0) <= dx as u32
+                                    && p.1.abs_diff(pos.1) <= dy as u32
+                            })
+                });
+                if double {
+                    event = Mouse::Double(b)
+                }
+                self.buttons.push(b);
+                if let Err(reason) = self.desktop.post_mouse(w, p, event, &self.buttons) {
+                    self.buttons.pop();
+                    return Err(reason);
+                }
+                self.last_click = (!double).then_some((w, b, p, now));
+                self.capture = Some(w);
+                self.keyboard = Some(w);
+                return Ok(());
+            }
+            Mouse::Up(b) => {
+                if !self.buttons.contains(&b) {
+                    return Ok(());
+                }
+                self.buttons.retain(|held| *held != b);
+                if self.buttons.is_empty() {
+                    self.capture = None
+                }
+            }
+            _ => {}
+        }
+        self.desktop.post_mouse(w, p, event, &self.buttons)
+    }
+    fn release_keys(&mut self) {
+        if let Some(w) = self.keyboard
+            && self.check(w).is_ok()
+        {
+            for k in self.keys.drain(..) {
+                let _ = self.desktop.post_key(w, k, false);
+            }
+        }
+        self.keys.clear();
+    }
+    fn release(&mut self) {
+        if let (Some(w), Some(p)) = (self.capture.take(), self.position.take())
+            && self.check(w).is_ok()
+        {
+            while let Some(b) = self.buttons.pop() {
+                let _ = self.desktop.post_mouse(w, p, Mouse::Up(b), &self.buttons);
+            }
+        }
+        self.buttons.clear();
+        self.last_click = None;
+        self.frame_press = None;
+        self.release_keys();
+    }
+    /// Cleanup runs even after the authorization flag has been cleared.
+    pub fn revoke(&mut self) {
+        self.release();
+        self.keyboard = None;
+    }
+}
+#[cfg(test)]
+mod tests;
