@@ -295,7 +295,9 @@ async fn bridge(
             status = sound.update() => {
                 if let Some(host) = &host {
                     publish(&current, encoder, enabled, sound.state);
-                    audio::notify(host, status).await;
+                    if let Some(status) = status {
+                        audio::notify(host, status).await;
+                    }
                 }
             }
             notice=notices.recv()=>match notice {

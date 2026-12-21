@@ -141,6 +141,7 @@ impl Host {
 pub enum AudioNotice {
     Available,
     Unavailable,
+    SendFailed,
 }
 
 // The track survives pipeline restarts. Keep its next RTP timestamp on the
@@ -219,60 +220,83 @@ impl AudioInput for AudioSource {
 }
 
 impl AudioPipeline {
-    fn spawn<S: AudioInput, F: Future<Output = bool> + Send>(
+    fn spawn<S: AudioInput, F: Future<Output = bool> + Send + 'static>(
         clock: AudioClock,
         notices: UnboundedSender<AudioNotice>,
         open: impl FnOnce() -> Result<S> + Send + 'static,
-        mut write: impl FnMut(Sample) -> F + Send + 'static,
+        write: impl FnMut(Sample) -> F + Send + 'static,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let (tx, mut rx) = mpsc::channel(2);
-        let failure = notices.clone();
-        let writer = tokio::spawn(async move {
-            while let Some(sample) = rx.recv().await {
-                if !clock.write(Instant::now(), sample, &mut write).await {
-                    let _ = failure.send(AudioNotice::Unavailable);
-                    break;
-                }
-            }
-        });
+        let (tx, rx) = mpsc::channel(2);
+        let writer = tokio::spawn(write_audio(clock, rx, notices.clone(), write, Instant::now));
         std::thread::spawn(move || {
-            let result = open().and_then(|source| {
-                run_audio(
-                    source,
-                    &notices,
-                    Instant::now(),
-                    |deadline| {
-                        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
-                        (!stopped.load(Ordering::Acquire) && !tx.is_closed()).then(Instant::now)
-                    },
-                    |sample| {
-                        // Never let a stalled network writer block shutdown or build a backlog.
-                        if !stopped.load(Ordering::Acquire) {
-                            let _ = tx.try_send(sample);
-                        }
-                    },
-                )
-            });
-            if let Err(err) = result {
-                eprintln!("Audio capture failed: {err:#}");
-                let _ = notices.send(AudioNotice::Unavailable);
+            let source = match open() {
+                Ok(source) => source,
+                Err(err) => {
+                    eprintln!("Audio capture failed: {err:#}");
+                    let _ = notices.send(AudioNotice::Unavailable);
+                    return;
+                }
+            };
+            if let Err(err) = run_audio(
+                source,
+                Instant::now(),
+                |deadline| {
+                    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                    (!stopped.load(Ordering::Acquire) && !tx.is_closed()).then(Instant::now)
+                },
+                |sample, captured| {
+                    // Never let a stalled network writer block shutdown or build a backlog.
+                    if !stopped.load(Ordering::Acquire) {
+                        let _ = tx.try_send((sample, captured));
+                    }
+                },
+            ) {
+                eprintln!("Audio encoding failed: {err:#}");
+                let _ = notices.send(AudioNotice::SendFailed);
             }
         });
         Self { stop, writer }
     }
 }
 
+async fn write_audio<F: Future<Output = bool>>(
+    clock: AudioClock,
+    mut rx: mpsc::Receiver<(Sample, bool)>,
+    notices: UnboundedSender<AudioNotice>,
+    mut write: impl FnMut(Sample) -> F,
+    mut now: impl FnMut() -> Instant,
+) {
+    let mut failed_since = None;
+    let mut last = None;
+    while let Some((sample, captured)) = rx.recv().await {
+        if !captured && last != Some(AudioNotice::Unavailable) {
+            let _ = notices.send(AudioNotice::Unavailable);
+            last = Some(AudioNotice::Unavailable);
+        }
+        let at = now();
+        if clock.write(at, sample, &mut write).await {
+            failed_since = None;
+            // Silence sent during a capture outage is not a recovery.
+            if captured && last != Some(AudioNotice::Available) {
+                let _ = notices.send(AudioNotice::Available);
+                last = Some(AudioNotice::Available);
+            }
+        } else if at.duration_since(*failed_since.get_or_insert(at)) > Duration::from_secs(1) {
+            let _ = notices.send(AudioNotice::SendFailed);
+            break;
+        }
+    }
+}
+
 fn run_audio(
     mut source: impl AudioInput,
-    notices: &UnboundedSender<AudioNotice>,
     mut deadline: Instant,
     mut wait: impl FnMut(Instant) -> Option<Instant>,
-    mut write: impl FnMut(Sample),
+    mut write: impl FnMut(Sample, bool),
 ) -> Result<()> {
     let mut encoder = AudioEncoder::new()?;
-    let mut last = None;
     while let Some(midpoint) = wait(deadline + AUDIO_PERIOD / 2) {
         source.poll(midpoint);
         deadline += AUDIO_PERIOD;
@@ -280,20 +304,14 @@ fn run_audio(
             break;
         };
         let frame = source.frame(now);
-        let state = if frame.is_some() {
-            AudioNotice::Available
-        } else {
-            AudioNotice::Unavailable
-        };
-        if last != Some(state) {
-            let _ = notices.send(state);
-            last = Some(state);
-        }
-        write(Sample {
-            data: encoder.encode(&frame.unwrap_or([0.; 1920]))?.into(),
-            duration: AUDIO_PERIOD,
-            ..Default::default()
-        });
+        write(
+            Sample {
+                data: encoder.encode(&frame.unwrap_or([0.; 1920]))?.into(),
+                duration: AUDIO_PERIOD,
+                ..Default::default()
+            },
+            frame.is_some(),
+        );
         if now >= deadline + AUDIO_PERIOD {
             deadline = now;
         }
@@ -325,29 +343,106 @@ mod audio_tests {
         }
     }
 
-    #[test]
-    fn audio_clock_and_recovery() -> Result<()> {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+    async fn fake_track(
+        frames: Vec<(Sample, bool)>,
+        mut succeeds: impl FnMut(usize) -> bool,
+    ) -> (usize, Vec<AudioNotice>) {
+        let (tx, rx) = mpsc::channel(frames.len());
+        for frame in frames {
+            tx.try_send(frame).unwrap();
+        }
+        drop(tx);
+        let (notices, mut events) = mpsc::unbounded_channel();
+        let mut attempts = 0;
+        let mut now = Instant::now();
+        write_audio(
+            AudioClock::default(),
+            rx,
+            notices,
+            |sample| {
+                assert!(!sample.data.is_empty());
+                attempts += 1;
+                std::future::ready(succeeds(attempts))
+            },
+            || {
+                now += AUDIO_PERIOD;
+                now
+            },
+        )
+        .await;
+        let mut result = vec![];
+        while let Ok(notice) = events.try_recv() {
+            result.push(notice);
+        }
+        (attempts, result)
+    }
+
+    #[tokio::test]
+    async fn audio_send_failures_require_over_one_continuous_second() {
+        use AudioNotice::{Available, SendFailed};
+        let frames = |n| {
+            (0..n)
+                .map(|_| {
+                    (
+                        Sample {
+                            duration: AUDIO_PERIOD,
+                            data: vec![1].into(),
+                            ..Default::default()
+                        },
+                        true,
+                    )
+                })
+                .collect()
+        };
+        // An isolated error is followed by success without an extra notice.
+        assert_eq!(
+            fake_track(frames(60), |n| n != 2).await,
+            (60, vec![Available])
+        );
+        // A successful write resets the timer. 51 failures span exactly 1 s.
+        assert_eq!(
+            fake_track(frames(54), |n| n == 2 || n == 54).await,
+            (54, vec![Available])
+        );
+        assert_eq!(
+            fake_track(frames(60), |n| n == 1).await,
+            (53, vec![Available, SendFailed])
+        );
+        // A fresh pipeline must not announce On before its first success.
+        assert_eq!(
+            fake_track(frames(60), |_| false).await,
+            (52, vec![SendFailed])
+        );
+    }
+
+    #[tokio::test]
+    async fn audio_clock_and_recovery() -> Result<()> {
         let start = Instant::now();
         let mut samples = Vec::new();
         run_audio(
             Fake(0, None),
-            &tx,
             start,
             |t| (t <= start + Duration::from_secs(2)).then_some(t),
-            |s| samples.push(s),
+            |s, captured| samples.push((s, captured)),
         )?;
         assert_eq!(samples.len(), 100);
         assert!(
             samples
                 .iter()
-                .all(|s| s.duration == Duration::from_millis(20) && !s.data.is_empty())
+                .all(|(s, _)| s.duration == Duration::from_millis(20) && !s.data.is_empty())
         );
-        assert!(samples[..50].iter().all(|s| s.data.len() <= 10));
-        assert_eq!(rx.try_recv()?, AudioNotice::Available);
-        assert_eq!(rx.try_recv()?, AudioNotice::Unavailable);
-        assert_eq!(rx.try_recv()?, AudioNotice::Available);
-        assert!(rx.try_recv().is_err());
+        assert!(samples[..50].iter().all(|(s, _)| s.data.len() <= 10));
+        assert_eq!(
+            fake_track(samples, |_| true).await,
+            (
+                100,
+                vec![
+                    AudioNotice::Available,
+                    AudioNotice::Unavailable,
+                    AudioNotice::Available
+                ]
+            )
+        );
         Ok(())
     }
 
@@ -415,15 +510,20 @@ mod audio_tests {
     #[tokio::test]
     async fn audio_drop_stops_even_with_blocked_writer() -> Result<()> {
         let (tx, mut rx) = mpsc::unbounded_channel();
+        let (entered, mut writing) = mpsc::unbounded_channel();
         let (done, wait) = std::sync::mpsc::channel();
         let pipeline = AudioPipeline::spawn(
             AudioClock::default(),
             tx,
             move || Ok(Fake(0, Some(done))),
-            |_| std::future::pending(),
+            move |_| {
+                entered.send(()).unwrap();
+                std::future::pending()
+            },
         );
-        assert_eq!(rx.recv().await, Some(AudioNotice::Available));
+        assert_eq!(writing.recv().await, Some(()));
         tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(rx.try_recv().is_err());
         drop(pipeline);
         wait.recv_timeout(Duration::from_secs(1))?;
         Ok(())
