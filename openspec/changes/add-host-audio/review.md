@@ -1,9 +1,10 @@
 VERDICT: PASS
 
-# add-host-audio 審查結論
+# add-host-audio 審查結論（第 2 輪）
 
-- 審查範圍：`main...change/add-host-audio`（0e2d260 → ae78105，13 個 commit），對照 `specs/audio-sharing/spec.md`、`design.md`、`tasks.md`
-- 任務進度：10/12 完成；5.2、5.3 為 [手動驗證]，已依規則保留未勾選並附步驟，不計為 FAIL
+- 審查範圍：`main...change/add-host-audio`，第 1 輪已 PASS 的內容（0e2d260 → ae78105）不再逐條重審，本輪重點是新增的 6.1、6.2（9fc3e73 → aa29615）
+- 對照依據：`specs/audio-sharing/spec.md`、`design.md` D2、`tasks.md` 6.1／6.2 的驗證條件、Codex 摘要 `.agent-logs/add-host-audio/codex-round5.md`
+- 任務進度：12/14 完成；5.2、5.3 屬於 [手動驗證]，已依規則保留未勾選並附上步驟，不算 FAIL
 - 審查日期：2026-12-21
 
 ## 品質閘門（本次重跑）
@@ -12,46 +13,60 @@ VERDICT: PASS
 |---|---|
 | `cargo fmt --all -- --check` | 通過 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | 通過 |
-| `cargo test --workspace` | 通過。第一次執行時 `crates/input/tests/win_scroll.rs:59` 失敗，`--no-fail-fast` 重跑通過。該互動式 Win32 測試不在本 change 範圍內，判定為環境造成的偶發失敗 |
-| `pnpm -C apps/desktop lint && test` | **審查者未重跑**（非互動 session 不允許執行 pnpm）。採用 Codex 回報：lint 通過、50 項測試通過 |
+| `cargo test --workspace --no-fail-fast` | 全部通過，沒有失敗或略過 |
+| `pnpm -C apps/desktop lint && test` | 6.1、6.2 沒有改到前端，審查者未重跑；採用 Codex 回報的結果：lint 通過、50 項測試通過 |
 | Worker | 本 change 未修改，略過 |
 
-## 規格對照
+## 6.1 恢復後時間戳連續：符合
 
-### Requirement: Host 擷取並傳送電腦聲音 — 符合
-- 優先使用程序迴路 `EXCLUDE_TARGET_PROCESS_TREE`，要求 48 kHz 立體聲 f32，失敗時退回端點迴路並做下混／重新取樣：`crates/capture/src/platform/audio.rs:178-199`
-- Opus 48 kHz 立體聲、96 kbps、in-band FEC、預期丟包率 5%：`crates/capture/src/audio_encoder.rs:7-13`
-- 以 20 ms 單調時鐘送出音框，資料不足時補零，積壓超過 100 ms 丟棄：`stream.rs` 的 `run_audio`、`Mixer::frame`。測試 `audio_clock_and_recovery`、`audio_pads_and_keeps_latest_100ms` 有涵蓋
-- 每 2 秒檢查預設端點，端點變更或讀取錯誤時重開；兩條路都失敗時每 10 秒重試：`AudioSource::poll`、`reopen`
-- 「不擷取自己」由 `audio_excludes_own_tone` 以正反對照自動驗證，正向對照確認測試音確實存在
-- 規格修改（commit 8d5db92）：端點退路無法排除自身聲音本來就是 D1 已接受的取捨，此次只是補進規格文字並寫明 build 20348 的需求，沒有擴大範圍，可接受
+- 做法：選擇「重啟時補足空白」這條路。`AudioClock`（`crates/transport/src/stream.rs` 的 `AudioClock::write`）存在 `Host` 裡，所以跨管線重建時仍會保留。每次寫入前，如果單調時鐘比預期的下一個時間戳晚 ≥ 20 ms，就先寫一個空 payload 的 `Sample`，duration 設為落後的時間長度。
+- 我對照了 webrtc-rs 原始碼，確認這個做法成立：
+  - `webrtc-0.14.0/src/track/track_local/track_local_static_sample.rs:136-141`：`write_sample` 一律呼叫 `packetizer.packetize(&sample.data, samples)`
+  - `rtp-0.14.0/src/codecs/opus/mod.rs:14`：payload 為空時不產生任何封包
+  - `rtp-0.14.0/src/packetizer/mod.rs:135`：無論是否產生封包，timestamp 都會 `wrapping_add(samples)`
 
-### Requirement: Host 控制是否分享聲音 — 符合
-- `share_audio` 預設 `true`，舊設定檔缺少此欄位時也是 `true`，保存往返有測試：`crates/core/src/config.rs`
-- 連線中切換：`set_share_audio` → `watch` → `Sharing::sync` drop 管線，送 `off` 通知。drop 後以 `audio_drop_stops_even_with_blocked_writer` 驗證 1 秒內結束
-- 同意視窗只在開關開啟時顯示聲音告知；控制區有開關和說明文字；設定頁可在分享前切換，會話期間設定頁停用，不會出現設定與會話狀態不一致：`app.ts`、`settings.ts`
-- 聲音與操作授權各自獨立：管線只看 `Connected && !interrupted`，不看操作授權
+  結論：空 Opus 樣本只會推進 RTP 時間戳，不送封包，也不消耗序號。單次空白上限是 86400 秒，避免 u32 溢位。
+- ICE 中斷恢復時也成立：`restart_ice(&mut Host)` 沿用同一個 `Host`，所以 `AudioClock` 跟著保留（`apps/desktop/src-tauri/src/main.rs:225`）。
+- 關閉期間 Guest 不會收到非靜音音訊：關閉時 drop 管線，擷取和傳送都停止，期間沒有任何 RTP。
+- 測試：`audio_track_clock_survives_toggle_and_ice_restart` 用真實的 `OpusPayloader` 封包器加假時鐘，模擬暫停 3 秒、5 秒後恢復，檢查每個封包的時間戳和實際經過時間相差 ≤ 40 ms，並確認空白樣本不產生封包（共 9 個封包、11 個樣本）。這符合任務要求的驗證條件。
+- 我另外檢查是否會在正常執行中累積時間戳漂移，結果不會：
+  - 擷取端落後 ≥ 20 ms 時，`run_audio` 會把 `deadline` 重設為現在，不會連發補幀。
+  - writer 卡住時，`try_send` 的通道容量只有 2，所以時間戳最多領先實際時間 40 ms，而且不會累積。
 
-### Requirement: Guest 播放、靜音與音量 — 符合
-- 使用獨立的 `<audio>`，`<video>` 維持 muted；`play()` 被拒時顯示「點一下開啟聲音」，點擊後重試：`apps/desktop/src/guestAudio.ts`
-- `localStorage` key `remote-collab.audio` 保存 `{muted, volume}`，內容損壞或超出範圍時用預設值；喇叭按鈕放在 `#fullscreen-bar`，全螢幕時可用。皆有 Vitest 測試
+## 6.2 傳送暫時失敗不讓聲音永久停止：符合
 
-### Requirement: 聲音問題不影響畫面與操作 — 符合
-- 擷取失敗時送 `unavailable`；Host 顯示「無法擷取這台電腦的聲音」，Guest 顯示「對方電腦的聲音無法分享」；`capture_failure_leaves_video_running` 驗證影像不受影響
-- 舊版 Host 的判斷：沒有 `m=audio` 且 3 秒內沒收到通知時，顯示「對方未分享聲音」並停用按鈕。舊版 Guest 對未知的 `t` 不會中斷會話，有補測試
-- ICE 中斷期間會停掉管線，恢復後重新啟動並送 `on`。ICE restart 後的 Offer 仍保留相同的音訊 m-line，`loopback.rs` 有驗證
-
-### Requirement: 聲音延遲 — 待手動驗證（5.3）
+- `write_audio`（`crates/transport/src/stream.rs`）：寫入失敗時記錄 `failed_since`，任何一次成功就重設；連續失敗超過 1 秒才送出 `AudioNotice::SendFailed` 並結束。writer 結束後，擷取執行緒會因 `tx.is_closed()` 一起停止。
+- 「可用」的判定改成第一次寫入成功之後才回報 `Available`；擷取期間補靜音時回報 `Unavailable`，而且這段期間的成功寫入不算恢復。
+- `Sharing::update`（`apps/desktop/src-tauri/src/audio.rs`）：收到 `SendFailed` 時 drop 管線，並在 250 ms 後回傳 `None`。`bridge` 每輪迴圈開頭都會呼叫 `sync`，所以會在 2 秒內重建，不需要使用者切換開關。重試的期限存在 `retry_at`，即使 `tokio::select!` 被其他分支搶先也不會遺失；在重試期間關閉開關會清掉 `retry_at`，不會再重建。
+- Host 文字：`audio_unavailable` 只在 `AudioState::Unavailable` 時為 true（`main.rs:267`）。傳送失敗期間 `state` 是 `None`，所以不會顯示「無法擷取這台電腦的聲音」。
+- 測試涵蓋任務要求的四個條件：
+  - `audio_send_failures_require_over_one_continuous_second`：單次失敗不發通知、成功會重設計時、連續失敗超過 1 秒回報 `SendFailed`、新管線第一次成功前不回報 `On`
+  - `send_failure_restarts_without_capture_warning`、`disabling_during_retry_prevents_restart`：自動重建流程，以及重試期間關閉開關的情況
+  - `audio_clock_and_recovery`：擷取失敗仍回報 `Unavailable`
 
 ## 待手動驗證
 
-- **5.2 單機雙開**：依 `docs/manual-test/audio-sharing.md` 的 A1–A11 執行。項目包含預設值與保存、同意視窗告知、僅觀看時也有聲、排除自身提示音、靜音期間持續送封包、開關停止／恢復 ≤ 1 秒、全螢幕音量 40% 與靜音在重連後沿用、自動播放受阻、切換或拔除播放裝置後 ≤ 3 秒恢復、無裝置時每 10 秒重試、中斷後不殘留音訊
-- **5.3 雙機經公開信令**：重做 A2–A11；用手機錄影量測區網聲音延遲（≤ 300 ms）與影音落差（≤ 200 ms）；斷 Wi-Fi 15 秒後確認聲音恢復；與 v1.0.0 互換 Host／Guest 角色測試相容性
-- 手動驗證時請一併觀察下方第 1 點
+- **5.2 單機雙開**：依 `docs/manual-test/audio-sharing.md` 的 A1–A11 執行，項目包括：
+  - 預設值與保存
+  - 同意視窗的聲音告知
+  - 僅觀看時也聽得到聲音
+  - 排除 RemoteCollab 自己的提示音
+  - Guest 靜音期間仍持續送封包
+  - 開關停止與恢復 ≤ 1 秒
+  - 全螢幕音量 40% 與靜音在重連後沿用
+  - 自動播放受阻時的處理
+  - 切換或拔除播放裝置後 ≤ 3 秒恢復
+  - 沒有播放裝置時每 10 秒重試
+  - 中斷後不殘留音訊
+- **5.3 雙機經公開信令**：
+  - 重做 A2–A11
+  - 用手機錄影量測區網聲音延遲（≤ 300 ms）與影音落差（≤ 200 ms）
+  - 斷 Wi-Fi 15 秒後確認聲音恢復
+  - 與 v1.0.0 互換 Host／Guest 角色，確認相容性
+- 手動驗證時請特別觀察 6.1 的實際效果：A6（關閉再開啟分享）和 5.3 斷網恢復後，Guest 端不應出現延遲持續偏高或長時間破音。
 
-## 非阻擋問題（建議後續處理，不影響本次 PASS）
+## 非阻擋問題（建議之後處理，不影響本次 PASS）
 
-1. `apps/desktop/src-tauri/src/audio.rs:41`：關閉後再開啟分享，或 ICE 中斷恢復時，會建立新的 `AudioPipeline`，但繼續寫入同一條 `TrackLocalStaticSample`。RTP 時間戳只依已寫入的 `duration` 前進，所以停止期間的實際時間不會反映在時間戳上。這正是 D2 想避免的情況，Guest 的抖動緩衝可能在恢復後短暫出現延遲偏高或破音。建議在 A6 與 5.3 斷網項目特別留意恢復後的延遲。若有問題，可在重啟時以 `Sample::prev_dropped_packets` 補上空白期間，或讓管線在關閉期間持續送靜音音框而不停止。
-2. `crates/transport/src/stream.rs:194`：`write_sample` 只要失敗一次，writer 就結束並回報 `Unavailable`，擷取執行緒隨後也會停止。但 `Sharing` 仍持有這個管線，所以要等使用者切換開關或連線中斷才會重建。這時 Host 顯示的是「無法擷取這台電腦的聲音」，與實際原因（傳送失敗）不符。這與既有影像管線的作法一致，風險低。建議之後改成忽略暫時性錯誤，或在 `Sharing` 偵測到管線結束時自動重建。
-3. `crates/capture/src/platform/audio.rs:179`：`Loopback::open` 會先呼叫 `endpoint()`，沒有預設播放端點時就不會嘗試程序迴路。程序迴路本身不依賴預設端點，但規格的「沒有播放裝置」情境本來就預期回報不可用，結果一致，屬於小問題。
-4. `crates/capture/src/platform/audio.rs:131` 之後：4 聲道（quad）輸入會把第 3 聲道當成中置聲道下混，正確應為後左。實際很少遇到，屬於 nit。
+1. `crates/transport/src/stream.rs`（`AudioPipeline::spawn` 內 `run_audio` 的錯誤分支）：`AudioEncoder::new` 或 `encode` 失敗時改成回報 `SendFailed`。如果編碼器持續失敗，`Sharing` 會每 250 ms 重新開啟 WASAPI 並重建管線，形成無限迴圈，而且 Host 不會看到任何提示。Opus 是靜態連結，實際上幾乎不會發生。建議把編碼失敗當成 `Unavailable`，或對連續重建加上退避（例如逐次加倍，上限 10 秒）。
+2. `crates/transport/src/stream.rs` `AudioClock::write`：如果 track 尚未綁定，或所有 binding 都暫停，`write_sample` 會提早回傳 `Ok`，不推進封包器，但 `AudioClock` 已經前進，兩者會不同步。目前程式不會讓 binding 暫停，所以只是潛在風險，在註解中寫明這個前提即可。
+3. 第 1 輪非阻擋問題 3（`platform/audio.rs:179` 沒有預設端點時不嘗試程序迴路）與問題 4（4 聲道輸入把第 3 聲道當成中置聲道下混）仍未處理。這兩項本來就不在 tasks 範圍內，維持 nit。
