@@ -21,7 +21,7 @@
 ## 4. 前端
 
 - [x] 4.1 Guest（`guest.ts`）依 design D5、D6：已有 PeerConnection 時收到 offer 改為重新協商並回 answer；ICE `disconnected`/`failed` 時停止送出任何輸入並顯示「重新連線中，暫時無法操作」；收到 `control` 的 `resync` 後先在 `input` 通道回送同 epoch 的 `resync`，再依授權狀態恢復；驗證：Vitest（模擬 `RTCPeerConnection`）測試第二個 offer 不建立新連線且送出 answer、中斷期間的點擊與文字不呼叫 `send`、`resync` 回送早於任何恢復後的輸入
-- [ ] 4.2 兩端 UI 依 design D7：`Connected { interrupted: true }` 時顯示「連線不穩，正在重新連線…」，Host 的「允許對方操作」開關暫時不可切換，恢復後回到原顯示；結束原因文字不變；驗證：Vitest 測試狀態 `interrupted: true` 時顯示該文字且開關 disabled、`interrupted: false` 時恢復、`Ended{NetworkLost}` 仍顯示「網路中斷」
+- [x] 4.2 兩端 UI 依 design D7：`Connected { interrupted: true }` 時顯示「連線不穩，正在重新連線…」，Host 的「允許對方操作」開關暫時不可切換，恢復後回到原顯示；結束原因文字不變；驗證：Vitest 測試狀態 `interrupted: true` 時顯示該文字且開關 disabled、`interrupted: false` 時恢復、`Ended{NetworkLost}` 仍顯示「網路中斷」
 
 ## 5. 文件、部署與手動驗證
 

@@ -102,3 +102,35 @@ test("a cancelled request closes the prompt and stops its countdown", () => {
   document.getElementById("allow")!.click()
   expect(invoke).toHaveBeenCalledExactlyOnceWith("respond_consent", { requestId: "next", accept: true })
 })
+
+test.each([true, false])("recovery status preserves the session and permissions (host=%s)", host => {
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, invoke)
+  if (!host) document.getElementById("watch")!.click()
+  const connected = { status: "Connected" as const, peer: { host, name: "Peer" } }
+  ui.update(connected)
+  if (host) ui.control(true)
+  const toggle = document.querySelector<HTMLInputElement>("#control")!
+  const status = document.getElementById("status")!
+  const previous = status.textContent
+  ui.update({ ...connected, interrupted: true })
+  if (host) {
+    expect(toggle.checked).toBe(true)
+    expect(toggle.disabled).toBe(true)
+    toggle.click()
+    expect(invoke).not.toHaveBeenCalledWith("set_control", expect.anything())
+    expect(document.getElementById("sharing")!.hidden).toBe(false)
+    ui.control(true)
+  } else {
+    expect(document.querySelector("video")!.hidden).toBe(false)
+  }
+  expect(status.textContent).toBe("連線不穩，正在重新連線…")
+  ui.update({ ...connected, interrupted: false })
+  expect(status.textContent).toBe(previous)
+  expect(toggle.disabled).toBe(false)
+  if (host) expect(toggle.checked).toBe(true)
+  ui.update({ ...connected, interrupted: true })
+  ui.update({ status: "Ended", reason: "NetworkLost" })
+  expect(document.getElementById(host ? "hint" : "viewer-hint")!.textContent).toBe("網路中斷")
+  expect(status.textContent).toBe("已中斷")
+})

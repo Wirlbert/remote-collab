@@ -60,3 +60,5 @@ video { grid-column: 1 / -1; grid-row: 2; background: black; width: 100%; height
 #settings-form small { color: #526662 }
 #settings-form [role=alert] { color: #a52531 }
 @media (max-width: 510px) { nav button { padding-inline: 9px } }
+
+#control:disabled { cursor: not-allowed; opacity: .6 }

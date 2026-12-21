@@ -31,7 +31,6 @@ const reasons: Record<string, string> = {
 
 export function description(state: Session) {
   if (state.reason === "SignalingUnreachable") return "無法連線信令伺服器 " + state.signaling_url
-  if (state.interrupted) return "網路不穩，正在重新連線"
   if (state.reason) return reasons[state.reason] ?? state.reason
   return state.peer?.name ?? ""
 }
@@ -100,9 +99,10 @@ export function mount(root: HTMLElement, invoke: Command) {
   }
   const settings = settingsPage(root, invoke, error)
   let watching = false
+  let interrupted = false
   const video = root.querySelector("video")!
   function guestStatus(enabled: boolean) {
-    if (watching && !video.hidden)
+    if (watching && !video.hidden && !interrupted)
       el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
   }
   const viewer = new Viewer(video, send, guestStatus)
@@ -166,7 +166,7 @@ export function mount(root: HTMLElement, invoke: Command) {
   function control(enabled: boolean) {
     allowed = enabled && !el("permissions").hidden
     toggle.checked = allowed
-    if (!el("permissions").hidden)
+    if (!el("permissions").hidden && !interrupted)
       el("status").textContent = allowed ? "已連線 · 對方可以操作" : "已連線 · 對方僅可觀看"
   }
   function shortcut(available: boolean) {
@@ -181,8 +181,10 @@ export function mount(root: HTMLElement, invoke: Command) {
   function update(state: Session) {
     active = !["Idle", "Ended"].includes(state.status)
     const sharing = state.status === "Connected"
-    el("status").textContent = labels[state.status]
-    el("status").classList.toggle("live", sharing)
+    interrupted = sharing && state.interrupted === true
+    toggle.disabled = interrupted
+    el("status").textContent = interrupted ? "連線不穩，正在重新連線…" : labels[state.status]
+    el("status").classList.toggle("live", sharing && !interrupted)
     el("permissions").hidden = watching || !sharing || !state.peer?.host
     control(allowed)
     if (!sharing) shortcut(true)
@@ -191,7 +193,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     el<HTMLButtonElement>("share").disabled = active
     el<HTMLButtonElement>("watch").disabled = active
     if (watching) {
-      el("viewer-title").textContent = state.status === "Idle" ? "觀看遠端畫面" : labels[state.status]
+      el("viewer-title").textContent = state.status === "Idle" || interrupted ? "觀看遠端畫面" : labels[state.status]
       el("viewer-hint").textContent = description(state)
       el("join").hidden = active
       el("leave").hidden = !active
@@ -202,7 +204,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       if (!active) viewer.close()
       return
     }
-    el("title").textContent = state.status === "Idle" ? "分享您的主螢幕" : labels[state.status]
+    el("title").textContent = state.status === "Idle" || interrupted ? "分享您的主螢幕" : labels[state.status]
     el("hint").textContent = description(state) || (state.code ? "將這組一次性配對碼告訴對方，10 分鐘內有效。" :
       active ? "只有您允許後，對方才能觀看畫面。" : "開始後會取得一次性配對碼。連線後預設僅供觀看，您可隨時開放或收回操作權。")
     el("code").textContent = state.code ?? ""
