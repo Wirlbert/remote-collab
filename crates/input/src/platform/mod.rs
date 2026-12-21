@@ -21,11 +21,13 @@ use windows::Win32::{
 };
 
 mod classify;
+mod host_cursor;
 mod keyboard;
 mod menu;
 mod overlay;
 mod scroll;
 mod window_list;
+pub use host_cursor::HostCursor;
 pub use overlay::spawn_peer_cursor;
 
 fn primary_rect() -> Option<Rect> {
