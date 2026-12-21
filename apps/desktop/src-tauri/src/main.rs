@@ -178,6 +178,15 @@ impl BlockedErrorLog {
     }
 }
 
+async fn restart_ice(host: &mut Host, tx: &UnboundedSender<Event>) {
+    match host.restart_ice().await {
+        Ok(offer) => {
+            let _ = tx.send(Event::Local(offer));
+        }
+        Err(err) => eprintln!("ICE restart failed: {err:#}"),
+    }
+}
+
 async fn bridge(
     settings: Config,
     tx: UnboundedSender<Event>,
@@ -222,6 +231,10 @@ async fn bridge(
                         emit("session://shortcut",json!({"available":shortcut.is_some()}));
                         emit("session://control",json!({"enabled":false}));
                     }
+                    if let State::Connected{signaling,..}=&state
+                        && !matches!(&current,State::Connected{signaling:previous,..} if previous==signaling) {
+                        eprintln!("Signaling: {signaling:?}");
+                    }
                     publish(&state,encoder);
                     if let State::AwaitingConsent{guest_name,request_id,..}=&state {
                         emit("session://consent-request",json!({"guestName":guest_name,"requestId":request_id}));
@@ -254,7 +267,15 @@ async fn bridge(
                         pipeline=Some(host.desktop(std::env::args().any(|a|a=="--force-software-encoder"),media.clone()));
                     }
                 }
-                Some(Notice::InputSuspend | Notice::InputResume | Notice::RestartIce)=>{}
+                Some(Notice::RestartIce)=>{
+                    if let Some(host)=host.as_mut(){restart_ice(host,&tx).await;}
+                }
+                Some(Notice::InputSuspend)=>{
+                    if let Some(worker)=&worker {worker.suspend();}
+                }
+                Some(Notice::InputResume)=>{
+                    if let Some(worker)=&mut worker {worker.resume();}
+                }
                 Some(Notice::Close)|None=>break,
             },
             Some(notice)=input_notices.recv(), if worker.is_some()=>{
@@ -367,6 +388,55 @@ mod tests {
         assert!(!errors.should_log("closed", now + Duration::from_millis(9999)));
         assert!(errors.should_log("closed", now + Duration::from_secs(10)));
         assert!(!errors.should_log("timeout", now + Duration::from_secs(10)));
+    }
+
+    #[tokio::test]
+    async fn failed_restart_does_not_end_session() {
+        let (tx, mut rx) = unbounded_channel();
+        let (events, _) = unbounded_channel();
+        let mut host = Host::new(vec![], events).await.unwrap();
+        host.pc.close().await.unwrap();
+        restart_ice(&mut host, &tx).await;
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn publishes_interruption_without_credentials() {
+        let (tx, _) = unbounded_channel();
+        let (out, notices) = unbounded_channel();
+        for interrupted in [true, false] {
+            out.send(Notice::State(State::Connected {
+                peer: Peer {
+                    session_id: Default::default(),
+                    host: false,
+                    name: "A".into(),
+                    resume_token: Some("secret".into()),
+                },
+                interrupted,
+                signaling: collab_core::session::Signaling::Reconnecting,
+            }))
+            .unwrap();
+        }
+        out.send(Notice::Close).unwrap();
+        let states = Mutex::new(Vec::new());
+        bridge(
+            Config::default(),
+            tx,
+            notices,
+            Control::default(),
+            |_| None,
+            |name, data| {
+                if name == "session://state" {
+                    assert!(!data.to_string().contains("secret"));
+                    states
+                        .lock()
+                        .unwrap()
+                        .push(data["interrupted"].as_bool().unwrap());
+                }
+            },
+        )
+        .await;
+        assert_eq!(states.into_inner().unwrap(), [true, false]);
     }
 
     #[tokio::test]

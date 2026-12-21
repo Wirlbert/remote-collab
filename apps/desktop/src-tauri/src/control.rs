@@ -14,21 +14,36 @@ use std::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-enum Command {
+#[derive(Debug, PartialEq)]
+enum Action {
     Input(Input),
+    Suspend,
+    AwaitResync(u32),
+    Revoke,
+}
+
+enum Command {
+    Handle(Action),
     Revoke(mpsc::Sender<()>),
     Stop,
 }
 
+#[derive(Default)]
+struct Ingress {
+    receiver: Receiver,
+    expected: Option<u32>,
+}
+
 struct Connection {
-    receiver: Mutex<Receiver>,
+    ingress: Mutex<Ingress>,
+    suspended: Arc<AtomicBool>,
     enabled: Arc<AtomicBool>,
     tx: mpsc::Sender<Command>,
     feedback: UnboundedSender<Notice>,
 }
 impl Connection {
     fn set(&self, enabled: bool) -> super::CommandResult {
-        let _ingress = self.receiver.lock().unwrap();
+        let _ingress = self.ingress.lock().unwrap();
         self.enabled.store(enabled, Ordering::Release);
         if !enabled {
             // Do not allow a new grant to overtake cleanup of the previous grant.
@@ -65,6 +80,7 @@ impl Control {
 pub struct Worker {
     connection: Arc<Connection>,
     thread: Option<thread::JoinHandle<()>>,
+    epoch: u32,
 }
 impl Worker {
     pub fn attach(host: &transport::Host, feedback: UnboundedSender<Notice>) -> Self {
@@ -77,25 +93,29 @@ impl Worker {
                 flag,
             );
             move |event| match event {
-                Some(input) => {
+                Action::Input(input) => {
                     if let Some(reason) = injector.inject(input, Instant::now()) {
                         let _ = tx.send(Notice::Blocked { reason });
                     }
                 }
-                None => injector.revoke(),
+                Action::Suspend => injector.suspend(),
+                Action::AwaitResync(epoch) => injector.await_resync(epoch),
+                Action::Revoke => injector.revoke(),
             }
         });
         host.on_input(worker.receiver());
         worker
     }
-    fn start<F: FnMut(Option<Input>)>(
+    fn start<F: FnMut(Action)>(
         feedback: UnboundedSender<Notice>,
         create: impl FnOnce(Arc<AtomicBool>, UnboundedSender<Notice>) -> F + Send + 'static,
     ) -> Self {
         let (tx, rx) = mpsc::channel();
         let enabled = Arc::new(AtomicBool::new(false));
+        let suspended = Arc::new(AtomicBool::new(false));
         let connection = Arc::new(Connection {
-            receiver: Mutex::new(Receiver::default()),
+            ingress: Mutex::default(),
+            suspended: suspended.clone(),
             enabled: enabled.clone(),
             tx,
             feedback: feedback.clone(),
@@ -104,23 +124,27 @@ impl Worker {
             let mut handle = create(enabled.clone(), feedback);
             for command in rx {
                 match command {
-                    Command::Input(input) => {
-                        if enabled.load(Ordering::Acquire) {
-                            handle(Some(input))
+                    Command::Handle(Action::Input(input)) => {
+                        if (enabled.load(Ordering::Acquire) && !suspended.load(Ordering::Acquire))
+                            || matches!(input, Input::Resync { .. })
+                        {
+                            handle(Action::Input(input))
                         }
                     }
+                    Command::Handle(action) => handle(action),
                     Command::Revoke(ack) => {
-                        handle(None);
+                        handle(Action::Revoke);
                         let _ = ack.send(());
                     }
                     Command::Stop => break,
                 }
             }
-            handle(None);
+            handle(Action::Revoke);
         });
         Self {
             connection,
             thread: Some(thread),
+            epoch: 0,
         }
     }
     fn receiver(&self) -> impl Fn(String) + Send + Sync + use<> {
@@ -128,13 +152,47 @@ impl Worker {
 
         move |text| {
             // Validate and rate-limit at arrival, before allocating space in the worker queue.
-            let mut receiver = connection.receiver.lock().unwrap();
-            if connection.enabled.load(Ordering::Acquire)
-                && let Some(input) = receiver.accept(&text, Instant::now())
-                && connection.enabled.load(Ordering::Acquire)
+            let mut ingress = connection.ingress.lock().unwrap();
+            if connection.suspended.load(Ordering::Acquire) {
+                // A burst of buffered packets must not exhaust the rate limit for the
+                // single synchronization marker. Only the expected marker is queued.
+                if let Some(epoch) = ingress.expected
+                    && text.len() <= 128
+                    && input::protocol::parse(&text) == Ok(Input::Resync { epoch })
+                {
+                    ingress.expected = None;
+                    let _ = connection
+                        .tx
+                        .send(Command::Handle(Action::Input(Input::Resync { epoch })));
+                    connection.suspended.store(false, Ordering::Release);
+                }
+            } else if connection.enabled.load(Ordering::Acquire)
+                && let Some(input) = ingress.receiver.accept(&text, Instant::now())
+                && !matches!(input, Input::Resync { .. })
             {
-                let _ = connection.tx.send(Command::Input(input));
+                let _ = connection.tx.send(Command::Handle(Action::Input(input)));
             }
+        }
+    }
+    pub fn suspend(&self) {
+        let mut ingress = self.connection.ingress.lock().unwrap();
+        self.connection.suspended.store(true, Ordering::Release);
+        ingress.expected = None;
+        let _ = self.connection.tx.send(Command::Handle(Action::Suspend));
+    }
+    pub fn resume(&mut self) {
+        let mut ingress = self.connection.ingress.lock().unwrap();
+        self.epoch = self.epoch.wrapping_add(1);
+        let epoch = self.epoch;
+        // Arm the injector in the same FIFO as input before advertising the marker.
+        if self
+            .connection
+            .tx
+            .send(Command::Handle(Action::AwaitResync(epoch)))
+            .is_ok()
+        {
+            ingress.expected = Some(epoch);
+            let _ = self.connection.feedback.send(Notice::Resync { epoch });
         }
     }
     pub fn connect(&self, control: &Control) {
@@ -158,7 +216,7 @@ mod tests {
     fn fixture() -> (
         Worker,
         Control,
-        mpsc::Receiver<Option<Input>>,
+        mpsc::Receiver<Action>,
         tokio::sync::mpsc::UnboundedReceiver<Notice>,
     ) {
         let (tx, rx) = mpsc::channel();
@@ -174,7 +232,7 @@ mod tests {
         let (worker, control, rx, _feedback) = fixture();
         worker.receiver()(TEXT.into());
         control.set(false).unwrap();
-        assert_eq!(rx.recv().unwrap(), None);
+        assert_eq!(rx.recv().unwrap(), Action::Revoke);
         drop(worker);
     }
     #[test]
@@ -183,9 +241,12 @@ mod tests {
         let receive = worker.receiver();
         control.set(true).unwrap();
         receive(TEXT.into());
-        assert!(matches!(rx.recv().unwrap(), Some(Input::Text { .. })));
+        assert!(matches!(
+            rx.recv().unwrap(),
+            Action::Input(Input::Text { .. })
+        ));
         control.set(false).unwrap();
-        assert_eq!(rx.recv().unwrap(), None);
+        assert_eq!(rx.recv().unwrap(), Action::Revoke);
         receive(TEXT.into());
         assert!(matches!(
             feedback.try_recv(),
@@ -196,7 +257,47 @@ mod tests {
             Ok(Notice::Control { enabled: false })
         ));
         drop(worker);
-        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [None]);
+        assert_eq!(rx.into_iter().collect::<Vec<_>>(), [Action::Revoke]);
+    }
+    #[test]
+    fn suspend_and_resume_are_ordered_even_for_a_viewer() {
+        let (mut worker, _control, rx, mut feedback) = fixture();
+        let receive = worker.receiver();
+        for epoch in 1..=2 {
+            worker.suspend();
+            assert_eq!(rx.recv().unwrap(), Action::Suspend);
+            worker.resume();
+            assert_eq!(rx.recv().unwrap(), Action::AwaitResync(epoch));
+            assert!(matches!(feedback.try_recv(),Ok(Notice::Resync{epoch:e}) if e==epoch));
+            receive(serde_json::to_string(&Notice::Resync { epoch }).unwrap());
+            assert_eq!(rx.recv().unwrap(), Action::Input(Input::Resync { epoch }));
+        }
+        drop(worker);
+    }
+    #[test]
+    fn buffered_burst_cannot_crowd_out_the_marker() {
+        let (mut worker, control, rx, _feedback) = fixture();
+        control.set(true).unwrap();
+        let receive = worker.receiver();
+        worker.suspend();
+        worker.resume();
+        for _ in 0..600 {
+            receive(TEXT.into());
+        }
+        receive(r#"{"t":"resync","epoch":0}"#.into());
+        receive(r#"{"t":"resync","epoch":1}"#.into());
+        receive(TEXT.into());
+        assert_eq!(rx.recv().unwrap(), Action::Suspend);
+        assert_eq!(rx.recv().unwrap(), Action::AwaitResync(1));
+        assert_eq!(
+            rx.recv().unwrap(),
+            Action::Input(Input::Resync { epoch: 1 })
+        );
+        assert!(matches!(
+            rx.recv().unwrap(),
+            Action::Input(Input::Text { .. })
+        ));
+        drop(worker);
     }
     #[test]
     fn stop_revokes_and_joins() {
@@ -206,8 +307,8 @@ mod tests {
         assert!(control.set(true).is_err());
         assert!(!worker.connection.enabled.load(Ordering::Acquire));
         drop(worker);
-        assert_eq!(rx.recv().unwrap(), None);
-        assert_eq!(rx.recv().unwrap(), None);
+        assert_eq!(rx.recv().unwrap(), Action::Revoke);
+        assert_eq!(rx.recv().unwrap(), Action::Revoke);
         assert!(rx.recv().is_err());
     }
 }

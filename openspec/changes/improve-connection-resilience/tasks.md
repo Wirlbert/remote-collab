@@ -16,7 +16,7 @@
 
 - [x] 3.1 `crates/transport` 依 design D5 新增 `Host::restart_ice()`（`RTCOfferOptions { ice_restart: true }`），新 offer 送出時清空 `pending`；驗證：擴充 `crates/transport/tests/loopback.rs`：Host 與 webrtc-rs 模擬的 Guest 連線後，Host 呼叫 `restart_ice()`，Guest 以同一個 PeerConnection 回 answer，雙方 ICE 回到 connected，`control` 通道沒有關閉且之後仍能互傳訊息
 - [x] 3.2 `crates/input` 依 design D6：輸入協定接受 `{"t":"resync","epoch":n}`；注入器新增 `Suspend`（補送放開、不改授權旗標、開始丟棄輸入）與 epoch 機制（收到相同 epoch 的 `resync` 前持續丟棄）；`control` 通道序列化 `{"t":"resync","epoch":n}`；驗證：`cargo test -p input protocol:: injector::` 新增測試：`Suspend` 後按住的鍵與滑鼠收到放開且授權仍為開啟、`Suspend` 之後到 `resync` 之前的輸入全部被丟棄、epoch 不符的 `resync` 不解除丟棄、`epoch` 為負數或非整數時 `parse` 拒絕
-- [ ] 3.3 `apps/desktop/src-tauri` 處理新 effect：`RestartIce` 呼叫 `restart_ice()` 並把 offer 送入 client、`InputSuspend`/`InputResume` 對應注入器與 `control` 通道的 `resync`、把 `Connected.interrupted` 透過既有狀態事件交給前端；驗證：`cargo test -p desktop` 新增測試：`InputSuspend` 會送 `Suspend` 給注入器、`InputResume` 會遞增 epoch 並送出 `resync`、`restart_ice` 失敗只記 log 不結束會話
+- [x] 3.3 `apps/desktop/src-tauri` 處理新 effect：`RestartIce` 呼叫 `restart_ice()` 並把 offer 送入 client、`InputSuspend`/`InputResume` 對應注入器與 `control` 通道的 `resync`、把 `Connected.interrupted` 透過既有狀態事件交給前端；驗證：`cargo test -p desktop` 新增測試：`InputSuspend` 會送 `Suspend` 給注入器、`InputResume` 會遞增 epoch 並送出 `resync`、`restart_ice` 失敗只記 log 不結束會話
 
 ## 4. 前端
 
