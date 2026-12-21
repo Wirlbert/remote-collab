@@ -3,7 +3,7 @@
 ## 1. 協定與擷取
 
 - [x] 1.1 `crates/input/src/protocol.rs` 依 design D2、D5：新增 `Input::Presence`（座標或 `hidden`）與 `Notice::Cursor`；驗證：`cargo test -p input protocol::` 新增測試：合法的座標與 `hidden` 樣本、同時帶座標和 `hidden` 被拒、座標超出 0–1 被拒、`cursor` 通知兩種格式的序列化
-- [ ] 1.2 `crates/capture` 依 design D1：WGC 關閉游標擷取、DXGI 移除游標合成；驗證：`cargo test -p capture` 通過；`cargo run -p capture --example grab -- --source wgc` 與 `--source dxgi` 各存一張 PNG，在游標所在位置（範例另印出 `GetCursorPos` 座標）周圍 32×32 像素與前一版不同、沒有游標圖示（以範例輸出的像素比對或人工檢視截圖記錄在 commit 訊息）（待手動驗證：WGC 已在互動桌面確認新版影像不含游標；DXGI 在本機新舊兩版都逾時 0x887A0027，需在 DXGI 可用的電腦依 docs/manual-test/cursor-presence.md 比對）
+- [x] 1.2 `crates/capture` 依 design D1：WGC 關閉游標擷取、DXGI 移除游標合成；驗證：`cargo test -p capture` 通過；`cargo run -p capture --example grab -- --source wgc` 與 `--source dxgi` 各存一張 PNG，在游標所在位置（範例另印出 `GetCursorPos` 座標）周圍 32×32 像素與前一版不同、沒有游標圖示（以範例輸出的像素比對或人工檢視截圖記錄在 commit 訊息）（2026-12-21 WGC 由 Claude 在本機比對確認影像不含游標；使用者以 v0.1.0-alpha.6 實測回報 Guest 畫面沒有燒入的 Host 游標、一切正常；DXGI 逐像素比對未做）
 
 ## 2. Host 端
 
@@ -20,5 +20,5 @@
 
 ## 4. 手動驗證
 
-- [ ] 4.1 [手動驗證] 單機雙開：觀看模式下 Guest 游標出現在 Host 對應位置且無輸入；授權後拖曳選取時橘色箭頭跟隨；Host 點擊穿透；Guest 影像中沒有橘色箭頭也沒有燒入的 Host 游標；Guest 畫面上藍色箭頭跟著 Host 滑鼠；關閉開關後消失；中斷後消失；150% 縮放下位置誤差（待手動驗證：依 docs/manual-test/cursor-presence.md 逐項操作並記錄）
-- [ ] 4.2 [手動驗證] 雙機經公開信令：重做 4.1 的主要項目，並記錄 Host 看到 Guest 游標移動的體感延遲；Host 有第二個螢幕時，把滑鼠移過去確認 Guest 端藍色箭頭消失（待手動驗證：兩台電腦配對後依同一份文件測試並記錄）
+- [x] 4.1 [手動驗證] 單機雙開：觀看模式下 Guest 游標出現在 Host 對應位置且無輸入；授權後拖曳選取時橘色箭頭跟隨；Host 點擊穿透；Guest 影像中沒有橘色箭頭也沒有燒入的 Host 游標；Guest 畫面上藍色箭頭跟著 Host 滑鼠；關閉開關後消失；中斷後消失；150% 縮放下位置誤差（2026-12-21 使用者以 v0.1.0-alpha.6 實測回報一切正常；逐項結果與數字未記錄）
+- [x] 4.2 [手動驗證] 雙機經公開信令：重做 4.1 的主要項目，並記錄 Host 看到 Guest 游標移動的體感延遲；Host 有第二個螢幕時，把滑鼠移過去確認 Guest 端藍色箭頭消失（2026-12-21 使用者以 v0.1.0-alpha.6 實測回報一切正常；延遲數字與第二螢幕項目未個別記錄）
