@@ -60,6 +60,52 @@ fn packed((x, y): Point) -> isize {
     (x as u16 as isize) | ((y as u16 as isize) << 16)
 }
 
+fn below_overlay(mut window: HWND, point: POINT) -> Option<HWND> {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    // Bound both walks in case another thread rearranges or destroys windows.
+    // SAFETY: Handles are borrowed. All output buffers are local, and each
+    // child search gets a fresh copy of the original screen point.
+    unsafe {
+        for _ in 0..4096 {
+            window = GetWindow(window, GW_HWNDNEXT).ok()?;
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(window, GWL_EXSTYLE) as u32);
+            let mut r = RECT::default();
+            let mut cloaked = 0u32;
+            if !IsWindowVisible(window).as_bool()
+                || style.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
+                || GetWindowRect(window, &mut r).is_err()
+                || !(r.left..r.right).contains(&point.x)
+                || !(r.top..r.bottom).contains(&point.y)
+                || DwmGetWindowAttribute(
+                    window,
+                    DWMWA_CLOAKED,
+                    (&mut cloaked as *mut u32).cast(),
+                    size_of::<u32>() as u32,
+                )
+                .is_err()
+                || cloaked != 0
+            {
+                continue;
+            }
+            for _ in 0..128 {
+                let mut client = point;
+                ScreenToClient(window, &mut client).ok().ok()?;
+                let child = ChildWindowFromPointEx(
+                    window,
+                    client,
+                    CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
+                );
+                if child.is_invalid() || child == window {
+                    return Some(window);
+                }
+                window = child;
+            }
+            return None;
+        }
+    }
+    None
+}
+
 fn decode_hit(hit: u32) -> Hit {
     match hit {
         HTCLIENT => Hit::Client,
@@ -281,8 +327,14 @@ impl Desktop for WindowsDesktop {
     }
     fn window_at(&self, (x, y): Point) -> Option<Win> {
         // SAFETY: The point is passed by value. A null result is not a valid target.
-        let w = unsafe { WindowFromPoint(POINT { x, y }) }.0 as Win;
-        (w != 0).then_some(w)
+        let w = unsafe { WindowFromPoint(POINT { x, y }) };
+        if w.is_invalid() {
+            return None;
+        }
+        if keyboard::class_name(w.0 as Win) == "RemoteCollabPeerCursor" {
+            return below_overlay(w, POINT { x, y }).map(|target| target.0 as Win);
+        }
+        Some(w.0 as Win)
     }
     fn root(&self, w: Win) -> Win {
         // SAFETY: Win32 validates this opaque window handle.

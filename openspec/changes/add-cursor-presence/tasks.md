@@ -8,7 +8,7 @@
 ## 2. Host 端
 
 - [x] 2.1 Guest 游標疊加視窗（design D3）：專用執行緒、分層穿透視窗、`WDA_EXCLUDEFROMCAPTURE`（失敗時不顯示）、DIB 繪製箭頭與標籤（DPI 縮放、24 字截斷）、8 ms 節流移動、5 秒逾時與各種隱藏時機；繪製與截斷寫成可測的純函式，Win32 呼叫集中在 `platform` 模組並附 `// SAFETY:`；驗證：單元測試涵蓋名稱截斷、DPI 尺寸、座標換算與節流、逾時隱藏（假時鐘）；互動桌面測試建立疊加視窗後確認 `GetWindowLongPtrW(GWL_EXSTYLE)` 含穿透與不啟用旗標、`GetWindowDisplayAffinity` 為 `WDA_EXCLUDEFROMCAPTURE`、顯示前後 `GetForegroundWindow` 不變；`forbidden_apis` 通過
-- [ ] 2.2 注入器略過疊加視窗（design D4）；驗證：`cargo test -p input --test win_mouse` 新增情境：在測試記事本上方顯示疊加視窗，注入點擊到疊加視窗所在位置，記事本收到點擊且沒有回報 `own-window`
+- [x] 2.2 注入器略過疊加視窗（design D4）；驗證：`cargo test -p input --test win_mouse` 新增情境：在測試記事本上方顯示疊加視窗，注入點擊到疊加視窗所在位置，記事本收到點擊且沒有回報 `own-window`
 - [ ] 2.3 Host 游標取樣與 `cursor` 通知（design D5）：16 ms 取樣、變化門檻、2 秒補送、隱藏判斷、中斷時暫停；驗證：以可注入的取樣函式單元測試：不動時只每 2 秒送一次、移出主螢幕送 `hidden`、`CURSOR_SHOWING` 為 0 送 `hidden`、中斷期間不送
 - [ ] 2.4 `apps/desktop/src-tauri` 串接：接收端把 `presence` 與 `move`/`button`/`wheel` 座標送到疊加執行緒（不經注入器）、取樣結果經 control 通道送給 Guest、`show_peer_cursor` 設定與 Tauri 指令、會話結束與中斷時隱藏並銷毀；`crates/core/src/config.rs` 新增欄位與預設值；驗證：`cargo test -p desktop` 測試未授權時 `presence` 會到疊加執行緒而注入器沒收到任何輸入、關閉設定後疊加收到隱藏、`suspend` 時隱藏；`cargo test -p core config::` 測試舊設定檔缺欄位時為 `true`
 
