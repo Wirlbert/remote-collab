@@ -6,11 +6,39 @@ use webrtc::{
     ice_transport::ice_connection_state::RTCIceConnectionState as Ice,
 };
 
-pub fn install(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioState {
+    On,
+    Off,
+    Unavailable,
+}
+
+impl AudioState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Off => "off",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    fn message(self) -> String {
+        serde_json::json!({"t":"audio","state":self.as_str()}).to_string()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct AudioStatus {
+    opened: bool,
+    state: Option<AudioState>,
+}
+
+pub(super) fn install(
     pc: &RTCPeerConnection,
     channel: &Arc<RTCDataChannel>,
     events: UnboundedSender<Event>,
     enabled: Arc<tokio::sync::Mutex<bool>>,
+    audio: Arc<tokio::sync::Mutex<AudioStatus>>,
 ) {
     let ice = events.clone();
     pc.on_ice_connection_state_change(Box::new(move |state| {
@@ -31,6 +59,12 @@ pub fn install(
             if let Some(dc) = weak.upgrade() {
                 let value = enabled.lock().await;
                 let _ = send(&dc, Notice::Control { enabled: *value }).await;
+                drop(value);
+                let mut status = audio.lock().await;
+                status.opened = true;
+                if let Some(state) = status.state {
+                    let _ = dc.send_text(state.message()).await;
+                }
             }
             tokio::spawn(async move {
                 loop {
@@ -63,6 +97,15 @@ async fn send(dc: &RTCDataChannel, message: Notice) -> Result<()> {
     Ok(())
 }
 impl Host {
+    pub async fn set_audio_state(&self, state: AudioState) -> Result<()> {
+        // ICE may connect before SCTP opens. Serialize the initial notice with updates.
+        let mut status = self.audio_status.lock().await;
+        if status.opened {
+            self.control.send_text(state.message()).await?;
+        }
+        status.state = Some(state);
+        Ok(())
+    }
     pub fn forward_input(&self, tx: std::sync::mpsc::Sender<String>) {
         self.on_input(move |text| {
             let _ = tx.send(text);
@@ -105,5 +148,19 @@ impl Host {
             let _ = self.control.send_text(r#"{"t":"bye"}"#).await;
         }
         let _ = self.pc.close().await;
+    }
+}
+
+#[test]
+fn audio_notifications() {
+    for (state, expected) in [
+        (AudioState::On, "on"),
+        (AudioState::Off, "off"),
+        (AudioState::Unavailable, "unavailable"),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&state.message()).unwrap(),
+            serde_json::json!({"t":"audio","state":expected})
+        );
     }
 }

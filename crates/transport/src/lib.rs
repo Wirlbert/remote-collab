@@ -32,6 +32,7 @@ pub struct Host {
     pub control: Arc<RTCDataChannel>,
     input: Arc<RTCDataChannel>,
     enabled: Arc<tokio::sync::Mutex<bool>>,
+    audio_status: Arc<tokio::sync::Mutex<control::AudioStatus>>,
     pending: Vec<RTCIceCandidateInit>,
 }
 
@@ -133,7 +134,14 @@ impl Host {
             )
             .await?;
         let enabled = Arc::new(tokio::sync::Mutex::new(false));
-        control::install(&pc, &control, lifecycle, enabled.clone());
+        let audio_status = Arc::default();
+        control::install(
+            &pc,
+            &control,
+            lifecycle,
+            enabled.clone(),
+            Arc::clone(&audio_status),
+        );
         Ok(Self {
             pc,
             track,
@@ -142,6 +150,7 @@ impl Host {
             control,
             input,
             enabled,
+            audio_status,
             pending: Vec::new(),
         })
     }
@@ -242,3 +251,4 @@ async fn h264_sendonly_offer() -> Result<()> {
 mod stream;
 pub use stream::{AudioNotice, AudioPipeline, Pipeline, StreamNotice};
 mod control;
+pub use control::AudioState;

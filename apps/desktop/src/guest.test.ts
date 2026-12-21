@@ -540,3 +540,22 @@ test("Host cursor follows contained video, fullscreen and stream size until hidd
   ui.update({ status: "Ended" })
   expect(vi.getTimerCount()).toBe(0)
 })
+
+test("unknown control messages do not interrupt the session or later grants", async () => {
+  const pc = mockPeerConnection()
+  const send = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, send)
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  ui.update({ status: "Connected" })
+  const channel = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel })
+  pc.ondatachannel({ channel: { label: "input", readyState: "open", send: vi.fn() } })
+  channel.onmessage({ data: '{"t":"future","state":"off"}' })
+  channel.onmessage({ data: '{"t":"control","enabled":true}' })
+  expect(document.getElementById("status")?.textContent).toContain("可以操作")
+  expect(pc.close).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalledWith("report_ice", { status: "bye" })
+  ui.update({ status: "Ended" })
+})
