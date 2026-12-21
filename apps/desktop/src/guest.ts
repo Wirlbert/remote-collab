@@ -1,3 +1,4 @@
+import { RemoteMenu, validMenu } from "./menu"
 import { blockedReporter, captureKeyboard } from "./keyboard"
 import { capturePointer, type SendInput } from "./pointer"
 import type { Command } from "./app"
@@ -39,6 +40,8 @@ export class Viewer {
   private pendingEpoch?: number
   private negotiation = Promise.resolve()
   private capture?: AbortController
+  private menu = new RemoteMenu()
+  private resetPointer?: () => void
 
   constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void) {}
 
@@ -58,12 +61,14 @@ export class Viewer {
       this.capture = new AbortController()
       const { signal } = this.capture
       const send: SendInput = message => {
-        if (!signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
+        if (!this.menu.active && !signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
       }
-      capturePointer(this.video, send, signal)
+      this.resetPointer = capturePointer(this.video, send, signal)
       captureKeyboard(this.video, send, message => this.show(message), signal)
     } else {
       this.clearTip()
+      this.menu.close()
+      this.resetPointer = undefined
       this.capture?.abort()
       this.capture = undefined
       if (this.suspended) this.show("重新連線中，暫時無法操作", true)
@@ -163,6 +168,13 @@ export class Viewer {
           && notice.epoch >= 0 && notice.epoch <= 0xffffffff) {
           this.pendingEpoch = notice.epoch
           this.syncInput()
+        }
+        if (notice?.t === "menu.open" && this.controlling && validMenu(notice)) {
+          this.resetPointer?.()
+          this.menu.open(this.video, notice, id => {
+            if (this.controlling && this.input?.readyState === "open")
+              this.input.send(JSON.stringify({ v: 1, t: "menu", token: notice.token, id }))
+          })
         }
         if (notice?.t === "input.blocked" && this.controlling) this.reportBlocked(notice.reason)
         if (notice?.t === "control" && typeof notice.enabled === "boolean") {

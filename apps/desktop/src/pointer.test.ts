@@ -55,3 +55,12 @@ test.each([[0, 100], [1, 3], [2, 1]])("wheel mode %s", (deltaMode, distance) => 
   expect(send).toHaveBeenCalledWith({ t: "wheel", x: 0.5, y: 0.5, dx: 120, dy: -120 })
   controller.abort()
 })
+
+test("captured frame drag released in the letterbox ends at the image edge", () => {
+  const video = surface(), send = vi.fn(), controller = new AbortController()
+  capturePointer(video, send, controller.signal)
+  video.dispatchEvent(point("pointerdown"))
+  video.dispatchEvent(point("pointerup", 410, 40))
+  expect(send).toHaveBeenLastCalledWith({ t: "button", x: 0.5, y: 0, button: "left", down: false })
+  controller.abort()
+})

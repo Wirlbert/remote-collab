@@ -206,3 +206,116 @@ test.each(["disconnected", "failed"])("blocks all input during %s until ordered 
   expect(document.getElementById("status")?.textContent).toContain("僅觀看")
   ui.update({ status: "Ended" })
 })
+
+async function menuFixture() {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  ui.update({ status: "Connected" })
+  const input = { label: "input", readyState: "open", send: vi.fn() }
+  const control = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel: input })
+  pc.ondatachannel({ channel: control })
+  const notice = (data: object) => control.onmessage({ data: JSON.stringify(data) })
+  const video = document.querySelector("video")!
+  Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } })
+  video.getBoundingClientRect = () => new DOMRect(10, 20, 800, 600)
+  video.setPointerCapture = vi.fn()
+  notice({ t: "control", enabled: true })
+  const open = () => notice({ t: "menu.open", token: 7, x: 0.25, y: 0.2, items: [
+    { label: "停用", id: 1, enabled: false, checked: false },
+    { label: "儲存(&S)\tCtrl+S", id: 100, enabled: true, checked: true },
+    { separator: true },
+    { label: "A && B", enabled: true, items: [{ label: "文件", id: 102, enabled: true }] },
+  ] })
+  const key = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key }))
+  open()
+  return { input, video, notice, pc, open, key, end: () => ui.update({ status: "Ended" }) }
+}
+
+test("menu uses the contained image and Enter selects the first enabled command", async () => {
+  const { input, key, end } = await menuFixture()
+  const panel = document.querySelector<HTMLElement>(".remote-menu")!
+  expect([panel.style.left, panel.style.top]).toEqual(["210px", "185px"])
+  const rows = panel.querySelectorAll("button")
+  expect(rows[0].disabled).toBe(true)
+  rows[0].click()
+  expect(input.send).not.toHaveBeenCalled()
+  expect(rows[1].querySelector("span")?.textContent).toBe("儲存(S)")
+  expect(rows[1].querySelector("kbd")?.textContent).toBe("Ctrl+S")
+  expect(rows[1].getAttribute("aria-checked")).toBe("true")
+  expect(rows[2].textContent).toBe("A & B")
+  expect(panel.querySelector("hr")).not.toBeNull()
+  key("Enter")
+  expect(input.send).toHaveBeenCalledExactlyOnceWith('{"v":1,"t":"menu","token":7,"id":100}')
+  expect(panel.isConnected).toBe(false)
+  end()
+})
+
+test("local menu isolates remote keys, text, wheel and outside clicks, and closes on Esc", async () => {
+  const { input, video, key, open, end } = await menuFixture()
+  const area = document.querySelector("textarea.remote-keyboard")!
+  area.dispatchEvent(new KeyboardEvent("keydown", { code: "F2", bubbles: true }))
+  area.dispatchEvent(new InputEvent("input", { data: "字" }))
+  video.dispatchEvent(new WheelEvent("wheel", { clientX: 200, clientY: 200, deltaY: 20 }))
+  key("Escape")
+  expect(document.querySelector(".remote-menu")).toBeNull()
+  open()
+  for (const type of ["pointerdown", "pointerup"]) video.dispatchEvent(new MouseEvent(type, {
+    bubbles: true, cancelable: true, clientX: 200, clientY: 200,
+  }))
+  expect(document.querySelector(".remote-menu")).toBeNull()
+  expect(input.send).not.toHaveBeenCalled()
+  end()
+})
+
+test("arrows navigate submenus and a mouse command sends the leaf id", async () => {
+  const { input, key, end } = await menuFixture()
+  key("ArrowDown")
+  key("ArrowRight")
+  expect(document.querySelectorAll(".remote-menu")).toHaveLength(2)
+  key("ArrowLeft")
+  expect(document.querySelectorAll(".remote-menu")).toHaveLength(1)
+  key("ArrowUp")
+  expect(document.activeElement?.textContent).toContain("儲存")
+  document.querySelector<HTMLButtonElement>("[aria-haspopup=menu]")!.click()
+  document.querySelectorAll<HTMLButtonElement>(".remote-menu button")[3].click()
+  expect(input.send).toHaveBeenCalledExactlyOnceWith('{"v":1,"t":"menu","token":7,"id":102}')
+  end()
+})
+
+test.each(["revoke", "disconnect", "end"])("menu closes on %s without sending a command", async action => {
+  const { input, pc, notice, open, end } = await menuFixture()
+  expect(document.querySelector(".remote-menu")).not.toBeNull()
+  if (action === "revoke") notice({ t: "control", enabled: false })
+  if (action === "disconnect") {
+    pc.iceConnectionState = "disconnected"
+    pc.oniceconnectionstatechange()
+  }
+  if (action === "end") end()
+  open()
+  expect(document.querySelector(".remote-menu")).toBeNull()
+  expect(input.send).not.toHaveBeenCalled()
+  end()
+})
+
+test("menu moves inside the viewport and rejects an invalid command", async () => {
+  const { notice, open, end } = await menuFixture()
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(240)
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(200)
+  try {
+    vi.stubGlobal("innerWidth", 400)
+    vi.stubGlobal("innerHeight", 300)
+    open()
+    notice({ t: "menu.open", token: -1, x: 0, y: 0, items: [{ id: -2, label: "invalid", enabled: true }] })
+    const panel = document.querySelector<HTMLElement>(".remote-menu")!
+    expect([panel.style.left, panel.style.top]).toEqual(["160px", "100px"])
+  } finally {
+    width.mockRestore()
+    height.mockRestore()
+    end()
+  }
+})

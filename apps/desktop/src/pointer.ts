@@ -1,12 +1,20 @@
 export type SendInput = (message: Record<string, unknown>) => void
 
-export function position(video: HTMLVideoElement, event: MouseEvent) {
+export function imageRect(video: HTMLVideoElement) {
   const rect = video.getBoundingClientRect()
   if (!video.videoWidth || !video.videoHeight || !rect.width || !rect.height) return
   const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight)
   const width = video.videoWidth * scale, height = video.videoHeight * scale
-  const x = (event.clientX - rect.left - (rect.width - width) / 2) / width
-  const y = (event.clientY - rect.top - (rect.height - height) / 2) / height
+  return { left: rect.left + (rect.width - width) / 2, top: rect.top + (rect.height - height) / 2, width, height }
+}
+
+export function position(video: HTMLVideoElement, event: MouseEvent, captured = false) {
+  const rect = imageRect(video)
+  if (!rect) return
+  const x = (event.clientX - rect.left) / rect.width
+  const y = (event.clientY - rect.top) / rect.height
+  // Finish a captured drag at the nearest image edge, even over the letterbox.
+  if (captured) return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
   if (x >= 0 && x <= 1 && y >= 0 && y <= 1) return { x, y }
 }
 
@@ -36,7 +44,7 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
   }
   function button(event: PointerEvent) {
     const down = event.type === "pointerdown"
-    const point = position(video, event)
+    const point = position(video, event, !down && pressed.has(event.button))
     if (!buttons[event.button] || (!down && !pressed.has(event.button))) return
     if (!point) {
       if (!down) release()
@@ -53,7 +61,7 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
   video.addEventListener("pointerdown", button, { signal })
   video.addEventListener("pointerup", button, { signal })
   video.addEventListener("pointermove", event => {
-    const point = position(video, event)
+    const point = position(video, event, pressed.size > 0)
     if (!point) return
     pending = point
     frame ??= requestAnimationFrame(flush)
@@ -79,4 +87,5 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
   window.addEventListener("blur", release, { signal })
   document.addEventListener("visibilitychange", () => { if (document.hidden) release() }, { signal })
   signal.addEventListener("abort", reset, { once: true })
+  return reset
 }
