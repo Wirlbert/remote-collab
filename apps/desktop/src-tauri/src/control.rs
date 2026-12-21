@@ -413,6 +413,7 @@ mod tests {
         );
         assert_eq!(control.show_peer_cursor(), Some(true));
         control.set_peer_cursor(false, || Ok(())).unwrap();
+        assert_eq!(control.show_peer_cursor(), Some(false));
         assert_eq!(rx.try_recv(), Ok(Cursor::HIDDEN));
         receive(movement.into());
         assert!(matches!(

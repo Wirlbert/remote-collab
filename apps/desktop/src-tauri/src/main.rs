@@ -227,13 +227,14 @@ async fn bridge(
     let mut shortcut = None;
     let mut current = State::Idle;
     let mut encoder = None;
+    let show_peer_cursor = || {
+        control
+            .show_peer_cursor()
+            .unwrap_or(settings.show_peer_cursor)
+    };
     let publish = |state: &State, kind: Option<EncoderKind>| {
         let mut ui = json!(state);
-        ui["show_peer_cursor"] = json!(
-            control
-                .show_peer_cursor()
-                .unwrap_or(settings.show_peer_cursor)
-        );
+        ui["show_peer_cursor"] = json!(show_peer_cursor());
         ui["signaling_url"] = json!(settings.signaling_url);
         ui["stun_servers"] = json!(settings.stun_servers);
         ui["encoder"] = json!(kind.map(|k| match k {
@@ -272,7 +273,7 @@ async fn bridge(
                 Some(Notice::Connect(peer)) if peer.host=>{
                     match offer(&settings,&tx).await{
                         Ok(pc)=>{
-                            worker=Some(Worker::attach(&pc,feedback.clone(),peer.name,settings.show_peer_cursor));
+                            worker=Some(Worker::attach(&pc,feedback.clone(),peer.name,show_peer_cursor()));
                             host=Some(pc);
                         },
                         Err(e)=>{eprintln!("Offer failed: {e:#}");let _=tx.send(Event::IceFailed);}
