@@ -1,6 +1,6 @@
 {
   "productName": "RemoteCollab",
-  "version": "0.1.0-alpha.4",
+  "version": "0.1.0-alpha.5",
   "identifier": "com.remotecollab.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
