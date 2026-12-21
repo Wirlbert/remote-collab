@@ -297,6 +297,15 @@ async fn restart_ice_preserves_control() -> Result<()> {
     let Payload::Offer { sdp } = host.restart_ice().await? else {
         panic!()
     };
+    let audio_line = |s: &str| {
+        s.lines()
+            .find(|line| line.starts_with("m=audio "))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(audio_line(&old), audio_line(&sdp));
+    assert!(sdp.contains("a=rtpmap:111 opus/48000/2"));
+    assert!(sdp.contains("useinbandfec=1"));
     assert_ne!(
         old.lines().find(|s| s.starts_with("a=ice-ufrag:")),
         sdp.lines().find(|s| s.starts_with("a=ice-ufrag:"))

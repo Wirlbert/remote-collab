@@ -6,7 +6,7 @@ use webrtc::{
     api::{
         APIBuilder,
         interceptor_registry::register_default_interceptors,
-        media_engine::{MIME_TYPE_H264, MediaEngine},
+        media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS, MediaEngine},
     },
     data_channel::RTCDataChannel,
     ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
@@ -27,6 +27,7 @@ use webrtc::{
 pub struct Host {
     pub pc: Arc<RTCPeerConnection>,
     pub track: Arc<TrackLocalStaticSample>,
+    pub audio_track: Arc<TrackLocalStaticSample>,
     pub sender: Arc<RTCRtpSender>,
     pub control: Arc<RTCDataChannel>,
     input: Arc<RTCDataChannel>,
@@ -51,6 +52,21 @@ impl Host {
                 ..Default::default()
             },
             RTPCodecType::Video,
+        )?;
+        let opus = RTCRtpCodecCapability {
+            mime_type: MIME_TYPE_OPUS.into(),
+            clock_rate: 48_000,
+            channels: 2,
+            sdp_fmtp_line: "minptime=10;useinbandfec=1".into(),
+            ..Default::default()
+        };
+        media.register_codec(
+            RTCRtpCodecParameters {
+                capability: opus.clone(),
+                payload_type: 111,
+                ..Default::default()
+            },
+            RTPCodecType::Audio,
         )?;
         let registry = register_default_interceptors(Registry::new(), &mut media)?;
         let api = APIBuilder::new()
@@ -91,6 +107,19 @@ impl Host {
             )
             .await?;
         let sender = transceiver.sender().await;
+        let audio_track = Arc::new(TrackLocalStaticSample::new(
+            opus,
+            "audio".into(),
+            "desktop".into(),
+        ));
+        pc.add_transceiver_from_track(
+            audio_track.clone(),
+            Some(RTCRtpTransceiverInit {
+                direction: RTCRtpTransceiverDirection::Sendonly,
+                send_encodings: vec![],
+            }),
+        )
+        .await?;
         let control = pc.create_data_channel("control", None).await?;
         let input = pc
             .create_data_channel(
@@ -108,6 +137,7 @@ impl Host {
         Ok(Self {
             pc,
             track,
+            audio_track,
             sender,
             control,
             input,
@@ -183,16 +213,28 @@ async fn h264_sendonly_offer() -> Result<()> {
     let Payload::Offer { sdp } = host.offer().await? else {
         panic!()
     };
+    let sections: Vec<_> = sdp.split("\r\nm=").skip(1).collect();
+    assert_eq!(sections.len(), 3);
+    assert!(sections[0].starts_with("video "));
     for field in [
         "H264/90000",
         "profile-level-id=42e01f",
         "packetization-mode=1",
         "a=sendonly",
-        "webrtc-datachannel",
         "UDP/TLS/RTP/SAVPF",
     ] {
-        assert!(sdp.contains(field), "{field} missing in {sdp}");
+        assert!(sections[0].contains(field), "{field} missing in {sdp}");
     }
+    assert!(sections[1].starts_with("audio "));
+    for field in [
+        "a=rtpmap:111 opus/48000/2",
+        "minptime=10;useinbandfec=1",
+        "a=sendonly",
+        "msid:desktop audio",
+    ] {
+        assert!(sections[1].contains(field), "{field} missing in {sdp}");
+    }
+    assert!(sections[2].starts_with("application ") && sections[2].contains("webrtc-datachannel"));
     assert_eq!(host.control.label(), "control");
     host.pc.close().await?;
     Ok(())
