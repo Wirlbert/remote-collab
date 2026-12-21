@@ -26,3 +26,8 @@
 - [x] 5.1 更新 `docs/testing-guide.md`（聲音分享的開關、Guest 靜音與音量、同機測試請 Guest 靜音或戴耳機以免回授、雙方版本相容性）、`README.md`，新增 `docs/manual-test/audio-sharing.md`（5.2、5.3 的步驟與結果表）；驗證：文件涵蓋本變更每個規格情境的手動步驟
 - [ ] 5.2 [手動驗證] 單機雙開（Guest 戴耳機或只看音量表）：Host 播放影片 Guest 聽得到；RemoteCollab 自己的提示音不被分享；Host 關閉開關 1 秒內無聲、再開恢復；Guest 靜音、音量 40% 重新連線後沿用；同意視窗的聲音告知；拔掉或切換播放裝置後 3 秒內恢復（待手動驗證：依 docs/manual-test/audio-sharing.md 的 A1–A11 單機雙開，記錄同意提示、聲音排除、開關與切換裝置耗時、音量保存及失敗恢復）
 - [ ] 5.3 [手動驗證] 雙機經公開信令：重做 5.2 主要項目；以手機錄影量測聲音延遲（目標 ≤ 300 ms）與影音落差（目標 ≤ 200 ms）；斷 Wi-Fi 15 秒恢復後聲音繼續；新版 Guest 連 v1.0.0 Host 顯示「對方未分享聲音」、v1.0.0 Guest 連新版 Host 畫面正常（待手動驗證：依 docs/manual-test/audio-sharing.md 第 5.3 節雙機配對，錄影量測區網延遲與影音落差，斷 Wi-Fi 15 秒後確認恢復，與 v1.0.0 互換角色測試）
+
+## 6. 審查後修正（第 1 輪非阻擋問題）
+
+- [ ] 6.1 恢復後時間戳連續（design D2）：`apps/desktop/src-tauri/src/audio.rs` 關閉後再開啟分享、或 ICE 中斷恢復時，重建的 `AudioPipeline` 繼續寫同一條音訊軌，暫停期間的實際時間沒有反映在 RTP 時間戳上。修正為重啟時讓時間戳補上暫停期間的長度（例如記錄上次寫入的單調時間，重啟後第一個樣本以 `Sample::prev_dropped_packets` 或等效方式補足空白），或改成會話期間管線持續以靜音音框維持節拍、關閉分享只改送靜音而不停止；二擇一並在 commit 訊息說明；驗證：以假音軌（記錄每個樣本的 duration 與 prev_dropped_packets）與假時鐘測試——分享關閉 3 秒後再開啟，恢復後的累計時間戳與真實經過時間差 ≤ 40 ms；ICE 中斷 5 秒後恢復同樣成立；關閉期間 Guest 不會收到非靜音音訊
+- [ ] 6.2 傳送暫時失敗不讓聲音永久停止（`crates/transport/src/stream.rs:194`）：`write_sample` 失敗時不立即結束管線與回報 `Unavailable`；連續失敗超過 1 秒才停止並回報新的 `AudioNotice::SendFailed`（或等效），`Sharing` 偵測到管線結束後於 2 秒內自動重建，不需使用者切換開關；Host 只在「擷取」失敗時顯示「無法擷取這台電腦的聲音」，傳送失敗不顯示該文字；驗證：以會失敗的假音軌測試——偶發單次失敗後管線持續且不送任何通知；連續失敗 1 秒後回報 `SendFailed`、`Sharing` 2 秒內重建新管線並在成功寫入後回報 `On`；擷取失敗仍回報 `Unavailable`
