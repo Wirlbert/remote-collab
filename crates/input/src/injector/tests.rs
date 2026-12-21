@@ -18,6 +18,7 @@ struct Fake {
     zoomed: bool,
     moves: Vec<Rect>,
     refuses: bool,
+    width_limits: Option<(i32, i32)>,
 }
 impl Desktop for Fake {
     fn monitor_rect(&self) -> Option<Rect> {
@@ -35,6 +36,9 @@ impl Desktop for Fake {
         self.moves.push(r);
         if !self.refuses {
             self.rect = r;
+            if let Some((min, max)) = self.width_limits {
+                self.rect.width = r.width.clamp(min, max);
+            }
         }
         Ok(())
     }
@@ -138,6 +142,7 @@ fn fixture() -> Injector<Fake> {
             zoomed: false,
             moves: vec![],
             refuses: false,
+            width_limits: None,
         },
         Policy {
             block_own_process: true,
@@ -354,6 +359,29 @@ fn double_caption_toggles_without_dragging() {
     i.inject(button(0.2, false), t);
     assert_eq!(i.desktop.commands, [(3, SystemCommand::Maximize)]);
     assert!(i.desktop.moves.is_empty());
+}
+#[test]
+fn resize_at_limit_does_not_report_refusal_on_release() {
+    for (limit, end) in [(220, 0.1), (500, 0.9)] {
+        let mut i = fixture();
+        let t = Instant::now();
+        i.desktop.hit = Hit::Edge(Edge::Right);
+        i.desktop.width_limits = Some((220, 500));
+        i.inject(button(0.4, true), t);
+        assert_eq!(i.inject(Input::Move { x: end, y: 0. }, t), None);
+        assert_eq!(i.desktop.rect.width, limit);
+        assert_eq!(i.inject(button(end, false), t), None);
+        assert_eq!(i.desktop.rect.width, limit);
+    }
+}
+#[test]
+fn refused_resize_still_reports_nonclient() {
+    let mut i = fixture();
+    let t = Instant::now();
+    i.desktop.hit = Hit::Edge(Edge::Right);
+    i.desktop.refuses = true;
+    i.inject(button(0.4, true), t);
+    assert_eq!(i.inject(button(0.1, false), t), Some(Reason::Nonclient));
 }
 #[test]
 fn refused_drag_reports_only_once() {

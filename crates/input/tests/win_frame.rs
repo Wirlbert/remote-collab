@@ -28,7 +28,7 @@ fn check(mut f: Fixture) {
             None
         );
         assert_eq!(snapshot(), before);
-        f.button(end.0, end.1, false);
+        assert_eq!(f.button(end.0, end.1, false), None);
         let messages = pump();
         assert_eq!(snapshot(), before, "drag {start:?} -> {end:?}");
         assert!(

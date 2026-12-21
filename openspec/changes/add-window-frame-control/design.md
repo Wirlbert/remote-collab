@@ -32,7 +32,7 @@
 - 最小/最大尺寸：交給視窗自己。`SetWindowPos` 會送 `WM_WINDOWPOSCHANGING`，`DefWindowProc` 會套用 `WM_GETMINMAXINFO` 的限制。調整左/上邊時，以套用後實際的 `GetWindowRect` 為準，避免視窗被頂到右/下。
 - 放開時檢查標題列（視窗上緣往下 `GetSystemMetrics(SM_CYCAPTION)` 的範圍）與主螢幕 `monitor_rect` 的交集：寬至少 40 像素、而且上緣不在螢幕上方之外；不符合就平移到最近的合法位置。
 - `IsZoomed(root)` 為真時拖曳標題列不做任何事。
-- 套用後 `GetWindowRect` 沒有任何改變（視窗拒絕）就回報 `nonclient`（同一次拖曳只回報一次）。
+- 套用後 `GetWindowRect` 沒有任何改變（視窗拒絕）就回報 `nonclient`（同一次拖曳只回報一次）。若本次拖曳已讓視窗朝要求的尺寸縮放，寬高各自已達目標或停在起始值與目標值之間，繼續拖過尺寸限制或在原處放開時不重複判為拒絕。
 - 為什麼不用 `WM_SYSCOMMAND SC_MOVE` 或轉送 `WM_NCLBUTTONDOWN`：兩者都會進入以實體游標為準的模態迴圈，並可能啟用視窗。`SetWindowPos` 不在禁用清單內，加上 `SWP_NOACTIVATE` 不會改變前景或焦點。
 - UIPI：比 RemoteCollab 權限高的視窗在 `classify` 就會被攔下，不會走到這裡。
 

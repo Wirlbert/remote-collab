@@ -35,6 +35,18 @@ impl Rect {
         }
         self
     }
+    // Reapplying a resize beyond a tracking limit leaves the rectangle unchanged.
+    // Each requested dimension must have reached its target or moved toward it.
+    fn constrained_resize(self, initial: Rect, target: Rect) -> bool {
+        let constrained = |start, actual, requested| {
+            actual == requested
+                || (start < actual && actual < requested)
+                || (requested < actual && actual < start)
+        };
+        constrained(initial.width, self.width, target.width)
+            && constrained(initial.height, self.height, target.height)
+            && (self.width, self.height) != (target.width, target.height)
+    }
     fn keep_visible(&mut self, screen: Rect, caption: i32) {
         let (x, y) = screen.origin;
         let visible = 40.min(self.width).min(screen.width);
@@ -195,7 +207,10 @@ impl<D: Desktop> Injector<D> {
             if self.desktop.window_rect(root) == Some(actual) {
                 return Err(Reason::Nonclient);
             }
-        } else if before != target && before == actual {
+        } else if before != target
+            && before == actual
+            && !(matches!(hit, Hit::Edge(_)) && actual.constrained_resize(initial, target))
+        {
             return Err(Reason::Nonclient);
         }
         Ok(())
