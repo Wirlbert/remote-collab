@@ -25,7 +25,7 @@
 
 ## 5. 文件、部署與手動驗證
 
-- [ ] 5.1 更新 `docs/testing-guide.md`（自動恢復的行為、雙方都要更新到 alpha.4、斷線時請回報兩端顯示的文字）與 `services/signaling-worker/README.md`（`RESUME_GRACE_MS`、資料表遷移），新增 `docs/manual-test/connection-recovery.md`（5.3 的步驟與結果表）；驗證：文件涵蓋 `connection-recovery` 每個規格情境對應的手動步驟
+- [x] 5.1 更新 `docs/testing-guide.md`（自動恢復的行為、雙方都要更新到 alpha.4、斷線時請回報兩端顯示的文字）與 `services/signaling-worker/README.md`（`RESUME_GRACE_MS`、資料表遷移），新增 `docs/manual-test/connection-recovery.md`（5.3 的步驟與結果表）；驗證：文件涵蓋 `connection-recovery` 每個規格情境對應的手動步驟
 - [ ] 5.2 [手動驗證] 部署與發佈（由 Claude Code 在 agent-loop 之外執行）：部署 Worker、對正式網址跑 2.2 一致性測試、版本改為 0.1.0-alpha.4、建置並發佈 GitHub prerelease `v0.1.0-alpha.4`；release 版雙開經正式服務配對一次（待手動驗證：部署後以 SIGNALING_URL 對正式網址跑一致性測試，建置發佈 alpha.4 並雙開配對確認）
 - [ ] 5.3 [手動驗證] 雙機實測：Guest 關閉 Wi-Fi 15 秒再開啟（兩端顯示重新連線並自動恢復）；Guest 從 Wi-Fi 切到手機熱點（30 秒內恢復）；已授權時中斷再恢復（仍可操作）；拖曳中拔網路（Host 記事本收到放開，恢復後不重播中斷期間的點擊）；已連線閒置 10 分鐘不斷線；工作管理員強制結束 Guest（Host 40 秒內顯示「網路中斷」）；結果記錄在 `docs/manual-test/connection-recovery.md`（待手動驗證：依該文件以兩台電腦逐項測試並記錄每項的恢復秒數與兩端顯示文字）
 
