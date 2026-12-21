@@ -369,6 +369,12 @@ impl Desktop for WindowsDesktop {
     fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted {
         keyboard::key(w, key, down)
     }
+    fn accelerators(&self, root: Win) -> Vec<MenuItem> {
+        menu::accelerators(root)
+    }
+    fn post_combo(&mut self, w: Win, combo: &Combo) -> Posted {
+        keyboard::combo(w, combo)
+    }
     fn edit_command(&mut self, w: Win, cmd: Shortcut) -> Posted {
         keyboard::edit(w, cmd)
     }

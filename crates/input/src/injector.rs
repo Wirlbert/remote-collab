@@ -106,12 +106,8 @@ pub trait Desktop {
     fn system_command(&mut self, w: Win, command: SystemCommand) -> Posted;
     fn post_char(&mut self, w: Win, c: char) -> Posted;
     fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted;
-    fn accelerators(&self, _root: Win) -> Vec<MenuItem> {
-        vec![]
-    }
-    fn post_combo(&mut self, _w: Win, _combo: &Combo) -> Posted {
-        Err(Reason::NoTarget)
-    }
+    fn accelerators(&self, root: Win) -> Vec<MenuItem>;
+    fn post_combo(&mut self, w: Win, combo: &Combo) -> Posted;
     fn edit_command(&mut self, w: Win, command: Shortcut) -> Posted;
 }
 

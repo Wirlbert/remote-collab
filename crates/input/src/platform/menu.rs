@@ -32,15 +32,17 @@ impl Reader {
         }
         // SAFETY: The popup handle and packed index/flag are scalar values. No pointers are sent.
         let count = unsafe {
-            SendMessageTimeoutW(
-                self.window,
-                WM_INITMENUPOPUP,
-                WPARAM(menu.0 as usize),
-                LPARAM(index as isize | ((self.system as isize) << 16)),
-                SMTO_ABORTIFHUNG,
-                200,
-                None,
-            );
+            if depth != 0 {
+                SendMessageTimeoutW(
+                    self.window,
+                    WM_INITMENUPOPUP,
+                    WPARAM(menu.0 as usize),
+                    LPARAM(index as isize | ((self.system as isize) << 16)),
+                    SMTO_ABORTIFHUNG,
+                    200,
+                    None,
+                );
+            }
             GetMenuItemCount(Some(menu)).max(0) as u32
         };
         for n in 0..count {
@@ -82,6 +84,18 @@ impl Reader {
         }
         items
     }
+}
+
+pub(super) fn accelerators(root: Win) -> Vec<MenuItem> {
+    let window = hwnd(root);
+    // SAFETY: The menu bar is borrowed from the window. The reader rejects null handles.
+    let bar = unsafe { GetMenu(window) };
+    Reader {
+        window,
+        system: false,
+        remaining: 300,
+    }
+    .popup(bar, 0, 0)
 }
 
 pub(super) fn read(w: Win, system: bool, p: Point) -> Option<Menu> {
