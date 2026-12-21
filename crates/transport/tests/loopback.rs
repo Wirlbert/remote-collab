@@ -203,6 +203,7 @@ async fn control_heartbeat_and_close() -> Result<()> {
     );
     let mut state = State::Connecting {
         peer: Peer {
+            resume_token: None,
             session_id: uuid::Uuid::nil(),
             name: "B".into(),
             host: true,

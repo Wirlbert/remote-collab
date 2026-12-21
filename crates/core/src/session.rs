@@ -20,6 +20,15 @@ pub struct Peer {
     pub session_id: Uuid,
     pub name: String,
     pub host: bool,
+    #[serde(skip)]
+    pub resume_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Signaling {
+    Online,
+    Reconnecting,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,17 +60,19 @@ pub enum State {
     Connected {
         peer: Peer,
         interrupted: bool,
+        signaling: Signaling,
     },
     Ended {
         reason: EndReason,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Timer {
     Consent,
     Ice,
-    Network,
+    Recovery,
+    IceRestart,
 }
 
 impl Timer {
@@ -69,7 +80,8 @@ impl Timer {
         match self {
             Self::Consent => 30,
             Self::Ice => 20,
-            Self::Network => 10,
+            Self::Recovery => 30,
+            Self::IceRestart => 3,
         }
     }
 }
@@ -85,6 +97,8 @@ pub enum Event {
     IceDisconnected,
     IceFailed,
     Unreachable,
+    Resumed,
+    ResumeFailed,
     Bye,
     Leave,
     Local(Payload),
@@ -94,6 +108,12 @@ pub enum Event {
 pub enum Effect {
     Send(Message),
     Arm(Timer),
+    ArmAfter(Timer, u64),
+    Reconnect,
+    FlushQueued,
+    RestartIce,
+    InputSuspend,
+    InputResume,
     Cancel(Timer),
     Connect(Peer),
     Deliver(Payload),
@@ -139,13 +159,56 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (Idle | Ended { .. }, _) => (state, vec![]),
         (_, Leave) => end(&state, R::UserLeft),
         (_, Bye) if state.peer().is_some() => end(&state, R::PeerLeft),
-        (_, Unreachable) => end(
-            &state,
-            if state.peer().is_some() {
-                R::NetworkLost
-            } else {
-                R::SignalingUnreachable
+        (
+            Connected {
+                peer,
+                signaling: Signaling::Online,
+                interrupted,
             },
+            Unreachable,
+        ) => {
+            let (signaling, effects) = if peer.resume_token.is_some() {
+                (Signaling::Reconnecting, vec![Reconnect])
+            } else {
+                (Signaling::Unavailable, vec![])
+            };
+            (
+                Connected {
+                    peer: peer.clone(),
+                    interrupted: *interrupted,
+                    signaling,
+                },
+                effects,
+            )
+        }
+        (Connected { .. }, Unreachable) => (state, vec![]),
+        (_, Unreachable) => end(&state, R::SignalingUnreachable),
+        (
+            Connected {
+                peer, interrupted, ..
+            },
+            Resumed,
+        ) => (
+            Connected {
+                peer: peer.clone(),
+                interrupted: *interrupted,
+                signaling: Signaling::Online,
+            },
+            vec![FlushQueued],
+        ),
+        (
+            Connected {
+                interrupted: true, ..
+            },
+            ResumeFailed,
+        ) => end(&state, R::NetworkLost),
+        (Connected { peer, .. }, ResumeFailed) => (
+            Connected {
+                peer: peer.clone(),
+                interrupted: false,
+                signaling: Signaling::Unavailable,
+            },
+            vec![],
         ),
         (_, Remote(M::Error { code, .. })) => end(
             &state,
@@ -234,8 +297,15 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
                 ],
             )
         }
-        (Approving { guest_name, .. }, Remote(M::Started { session_id, .. })) => connect(Peer {
+        (
+            Approving { guest_name, .. },
+            Remote(M::Started {
+                session_id,
+                resume_token,
+            }),
+        ) => connect(Peer {
             session_id,
+            resume_token,
             name: guest_name.clone(),
             host: true,
         }),
@@ -245,10 +315,11 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             Remote(M::Accepted {
                 session_id,
                 host_name,
-                ..
+                resume_token,
             }),
         ) => connect(Peer {
             session_id,
+            resume_token,
             name: host_name,
             host: false,
         }),
@@ -269,6 +340,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
                 Connected {
                     peer: peer.clone(),
                     interrupted: false,
+                    signaling: Signaling::Online,
                 },
                 effects,
             )
@@ -277,36 +349,66 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (
             Connected {
                 peer,
+                signaling,
                 interrupted: false,
             },
-            IceDisconnected,
-        ) => (
-            Connected {
-                peer: peer.clone(),
-                interrupted: true,
-            },
-            vec![Arm(Timer::Network)],
-        ),
+            IceDisconnected | IceFailed,
+        ) => {
+            let mut effects = vec![InputSuspend, Arm(Timer::Recovery)];
+            if peer.host {
+                effects.push(Arm(Timer::IceRestart));
+            }
+            (
+                Connected {
+                    peer: peer.clone(),
+                    signaling: *signaling,
+                    interrupted: true,
+                },
+                effects,
+            )
+        }
         (
             Connected {
                 peer,
+                signaling,
                 interrupted: true,
             },
             IceConnected,
         ) => (
             Connected {
                 peer: peer.clone(),
+                signaling: *signaling,
                 interrupted: false,
             },
-            vec![Cancel(Timer::Network)],
+            vec![
+                Cancel(Timer::Recovery),
+                Cancel(Timer::IceRestart),
+                InputResume,
+            ],
         ),
+        (
+            Connected {
+                peer,
+                interrupted: true,
+                ..
+            },
+            Elapsed(Timer::IceRestart),
+        ) if peer.host => (state, vec![RestartIce, ArmAfter(Timer::IceRestart, 10)]),
         (
             Connected {
                 interrupted: true, ..
             },
-            Elapsed(Timer::Network),
-        )
-        | (Connected { .. }, IceFailed) => end(&state, R::NetworkLost),
+            Elapsed(Timer::Recovery),
+        ) => end(&state, R::NetworkLost),
+        (
+            Connected {
+                interrupted: false, ..
+            },
+            Remote(M::PeerLeft {
+                reason: Departure::Disconnected,
+                ..
+            }),
+        ) => (state, vec![]),
         (_, Remote(M::PeerLeft { session_id, reason }))
             if state.peer().is_some_and(|p| p.session_id == session_id) =>
         {
@@ -391,7 +493,7 @@ mod tests {
                 step(prompt, Consent(Uuid::nil(), true)).0,
                 Remote(M::Started {
                     session_id,
-                    resume_token: None,
+                    resume_token: Some("secret".into()),
                 }),
             )
         } else {
@@ -400,7 +502,7 @@ mod tests {
                 Remote(M::Accepted {
                     session_id,
                     host_name: "A".into(),
-                    resume_token: None,
+                    resume_token: Some("secret".into()),
                 }),
             )
         };
@@ -462,7 +564,7 @@ mod tests {
 
     #[test]
     fn allow_ice_and_disconnect_both_roles() {
-        assert_eq!((Timer::Ice.seconds(), Timer::Network.seconds()), (20, 10));
+        assert_eq!((Timer::Ice.seconds(), Timer::Recovery.seconds()), (20, 30));
         for host in [true, false] {
             let s = connecting(host);
             assert_eq!(
@@ -476,7 +578,6 @@ mod tests {
             for (e, r) in [
                 (Leave, R::UserLeft),
                 (Bye, R::PeerLeft),
-                (IceFailed, R::NetworkLost),
                 (
                     Remote(M::PeerLeft {
                         session_id: Uuid::nil(),
@@ -489,16 +590,163 @@ mod tests {
                 assert_eq!(done, Ended { reason: r });
                 assert_eq!(fx[0], Effect::Close);
             }
-            let (lost, fx) = step(s.clone(), IceDisconnected);
-            assert_eq!(fx, vec![Effect::Arm(Timer::Network)]);
+        }
+    }
+
+    fn connected(host: bool) -> State {
+        let s = step(connecting(host), IceConnected).0;
+        assert_eq!(s.peer().unwrap().resume_token.as_deref(), Some("secret"));
+        assert!(!serde_json::to_string(&s).unwrap().contains("secret"));
+        s
+    }
+    fn interrupted(host: bool) -> State {
+        step(connected(host), IceDisconnected).0
+    }
+
+    #[test]
+    fn signal_loss_reconnects_both_roles() {
+        for host in [true, false] {
+            let (s, fx) = step(connected(host), Unreachable);
+            assert!(matches!(
+                s,
+                Connected {
+                    signaling: Signaling::Reconnecting,
+                    interrupted: false,
+                    ..
+                }
+            ));
+            assert_eq!(fx, [Effect::Reconnect]);
+            assert_eq!(step(s.clone(), Unreachable), (s, vec![]));
+        }
+    }
+    #[test]
+    fn legacy_signal_loss_keeps_peer() {
+        let mut s = connected(true);
+        if let Connected { peer, .. } = &mut s {
+            peer.resume_token = None;
+        }
+        let (s, fx) = step(s, Unreachable);
+        assert!(matches!(
+            s,
+            Connected {
+                signaling: Signaling::Unavailable,
+                ..
+            }
+        ));
+        assert!(fx.is_empty());
+    }
+    #[test]
+    fn resumed_flushes_while_interrupted() {
+        let s = interrupted(true);
+        assert_eq!(
+            step(step(s.clone(), Unreachable).0, Resumed),
+            (s, vec![Effect::FlushQueued])
+        );
+    }
+    #[test]
+    fn resume_failure_depends_on_ice() {
+        let s = step(connected(false), Unreachable).0;
+        let failed = step(s.clone(), ResumeFailed).0;
+        assert!(matches!(
+            failed,
+            Connected {
+                signaling: Signaling::Unavailable,
+                ..
+            }
+        ));
+        assert_eq!(
+            step(step(s, IceDisconnected).0, ResumeFailed).0,
+            Ended {
+                reason: R::NetworkLost
+            }
+        );
+    }
+    #[test]
+    fn interruption_suspends_and_only_host_arms_restart() {
+        assert_eq!(Timer::IceRestart.seconds(), 3);
+        for host in [true, false] {
+            for e in [IceDisconnected, IceFailed] {
+                let (s, fx) = step(connected(host), e);
+                assert!(matches!(
+                    s,
+                    Connected {
+                        interrupted: true,
+                        ..
+                    }
+                ));
+                assert!(fx.contains(&Effect::InputSuspend));
+                assert!(fx.contains(&Effect::Arm(Timer::Recovery)));
+                assert_eq!(fx.contains(&Effect::Arm(Timer::IceRestart)), host);
+            }
+        }
+    }
+    #[test]
+    fn repeated_failures_do_not_extend_recovery() {
+        let s = interrupted(true);
+        for e in [IceFailed, IceDisconnected] {
+            assert_eq!(step(s.clone(), e), (s.clone(), vec![]));
+        }
+    }
+    #[test]
+    fn restored_ice_cancels_both_and_resumes_input() {
+        assert_eq!(
+            step(interrupted(true), IceConnected),
+            (
+                connected(true),
+                vec![
+                    Effect::Cancel(Timer::Recovery),
+                    Effect::Cancel(Timer::IceRestart),
+                    Effect::InputResume
+                ]
+            )
+        );
+    }
+    #[test]
+    fn only_interrupted_host_restarts_every_ten_seconds() {
+        assert_eq!(
+            step(interrupted(true), Elapsed(Timer::IceRestart)).1,
+            [Effect::RestartIce, Effect::ArmAfter(Timer::IceRestart, 10)]
+        );
+        for s in [connected(true), interrupted(false)] {
+            assert!(step(s, Elapsed(Timer::IceRestart)).1.is_empty());
+        }
+    }
+    #[test]
+    fn recovery_expires() {
+        assert_eq!(
+            step(interrupted(false), Elapsed(Timer::Recovery)).0,
+            Ended {
+                reason: R::NetworkLost
+            }
+        );
+    }
+    fn disconnected() -> Event {
+        Remote(M::PeerLeft {
+            session_id: Uuid::nil(),
+            reason: Departure::Disconnected,
+        })
+    }
+    #[test]
+    fn peer_signal_loss_does_not_end_healthy_ice() {
+        let s = connected(false);
+        assert_eq!(step(s.clone(), disconnected()), (s, vec![]));
+    }
+    #[test]
+    fn peer_signal_loss_during_interruption_ends() {
+        assert_eq!(
+            step(interrupted(true), disconnected()).0,
+            Ended {
+                reason: R::NetworkLost
+            }
+        );
+    }
+    #[test]
+    fn signal_loss_before_connected_ends() {
+        for s in [Registering, consent(), pending(), connecting(true)] {
             assert_eq!(
-                step(lost.clone(), IceConnected),
-                (s, vec![Effect::Cancel(Timer::Network)])
-            );
-            assert_eq!(
-                step(lost, Elapsed(Timer::Network)).0,
+                step(s, Unreachable).0,
                 Ended {
-                    reason: R::NetworkLost
+                    reason: R::SignalingUnreachable
                 }
             );
         }

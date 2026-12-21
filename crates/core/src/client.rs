@@ -73,6 +73,12 @@ pub async fn run(
                 Effect::Deliver(payload) => Notice::Deliver(payload),
                 Effect::StartCapture => Notice::StartCapture,
                 Effect::Close => Notice::Close,
+                Effect::Reconnect
+                | Effect::FlushQueued
+                | Effect::RestartIce
+                | Effect::InputSuspend
+                | Effect::InputResume
+                | Effect::ArmAfter(..) => continue,
             };
             if notices.send(notice).is_err() {
                 return;

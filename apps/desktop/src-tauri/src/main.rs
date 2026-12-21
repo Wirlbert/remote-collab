@@ -391,6 +391,7 @@ mod tests {
         .unwrap();
         out.send(Notice::State(State::Connecting {
             peer: Peer {
+                resume_token: None,
                 host: false,
                 name: "A".into(),
                 session_id: Default::default(),
