@@ -83,6 +83,11 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
 }
 
 #[tauri::command]
+fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> CommandResult {
+    window.set_fullscreen(on).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn set_control(session: tauri::State<'_, Session>, enabled: bool) -> CommandResult {
     session
         .0
@@ -341,6 +346,7 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(Session::default())
         .invoke_handler(tauri::generate_handler![
+            set_fullscreen,
             set_control,
             start_sharing,
             stop_sharing,
@@ -354,6 +360,13 @@ fn main() {
             save_config
         ])
         .on_window_event(|window, event| {
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(_)
+            ) && let Ok(on) = window.is_fullscreen()
+            {
+                let _ = window.emit("window://fullscreen", on);
+            }
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 let _ = window.state::<Session>().send(Event::Leave);
             }

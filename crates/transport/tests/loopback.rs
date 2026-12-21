@@ -182,10 +182,22 @@ async fn control_heartbeat_and_close() -> Result<()> {
         }],
     })
     .await?;
+    host.input_feedback(input::protocol::Notice::Windows {
+        token: 9,
+        items: vec![input::protocol::WindowItem {
+            id: 0,
+            title: "Editor".into(),
+        }],
+    })
+    .await?;
+    host.input_feedback(input::protocol::Notice::ComboUnverified)
+        .await?;
     for expected in [
         r#"{"t":"control","enabled":true}"#,
         r#"{"t":"input.blocked","reason":"own-window"}"#,
         r#"{"t":"menu.open","token":7,"x":0.12,"y":0.08,"items":[{"label":"Save","id":3,"enabled":true,"checked":false}]}"#,
+        r#"{"t":"windows","token":9,"items":[{"id":0,"title":"Editor"}]}"#,
+        r#"{"t":"combo.unverified"}"#,
     ] {
         assert_eq!(
             timeout(Duration::from_secs(1), messages.recv())

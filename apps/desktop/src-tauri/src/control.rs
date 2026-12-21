@@ -1,5 +1,5 @@
 use input::{
-    injector::{Injector, MenuOpen, Policy},
+    injector::{Injector, Policy},
     platform::WindowsDesktop,
     protocol::{Input, Notice, Receiver},
 };
@@ -83,9 +83,9 @@ pub struct Worker {
     thread: Option<thread::JoinHandle<()>>,
     epoch: u32,
 }
-fn forward_menu(tx: &UnboundedSender<Notice>, menu: Option<MenuOpen>) {
-    if let Some(menu) = menu {
-        let _ = tx.send(Notice::MenuOpen(menu));
+fn forward_feedback(tx: &UnboundedSender<Notice>, notice: Option<Notice>) {
+    if let Some(notice) = notice {
+        let _ = tx.send(notice);
     }
 }
 impl Worker {
@@ -109,7 +109,8 @@ impl Worker {
                         if let Some(reason) = injector.inject(input, Instant::now()) {
                             let _ = tx.send(Notice::Blocked { reason });
                         }
-                        forward_menu(&tx, injector.take_menu());
+                        forward_feedback(&tx, injector.take_menu().map(Notice::MenuOpen));
+                        forward_feedback(&tx, injector.take_feedback());
                     }
                     Action::Suspend => injector.suspend(),
                     Action::AwaitResync(epoch) => injector.await_resync(epoch),
@@ -269,22 +270,36 @@ mod tests {
     }
     const TEXT: &str = r#"{"v":1,"t":"text","text":"abc"}"#;
     #[test]
-    fn injector_menu_enters_control_feedback() {
+    fn injector_notices_enter_control_feedback() {
+        use input::injector::MenuOpen;
         let (tx, mut rx) = unbounded_channel();
-        forward_menu(&tx, None);
-        forward_menu(
+        forward_feedback(&tx, None);
+        forward_feedback(
             &tx,
-            Some(MenuOpen {
+            Some(Notice::MenuOpen(MenuOpen {
                 token: 9,
                 x: 0.4,
                 y: 0.5,
                 items: vec![],
-            }),
+            })),
         );
         assert!(matches!(
             rx.try_recv(),
             Ok(Notice::MenuOpen(MenuOpen { token: 9, .. }))
         ));
+        forward_feedback(
+            &tx,
+            Some(Notice::Windows {
+                token: 7,
+                items: vec![],
+            }),
+        );
+        forward_feedback(&tx, Some(Notice::ComboUnverified));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Notice::Windows { token: 7, .. })
+        ));
+        assert!(matches!(rx.try_recv(), Ok(Notice::ComboUnverified)));
         assert!(rx.try_recv().is_err());
     }
     #[test]
