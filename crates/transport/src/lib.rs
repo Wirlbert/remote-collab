@@ -240,5 +240,5 @@ async fn h264_sendonly_offer() -> Result<()> {
     Ok(())
 }
 mod stream;
-pub use stream::{Pipeline, StreamNotice};
+pub use stream::{AudioNotice, AudioPipeline, Pipeline, StreamNotice};
 mod control;

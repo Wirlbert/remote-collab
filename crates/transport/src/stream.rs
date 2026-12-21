@@ -1,7 +1,8 @@
 use super::Host;
 use anyhow::{Context, Result};
 use capture::{
-    EncoderKind, FrameSource, VideoEncoder,
+    AudioEncoder, EncoderKind, FrameSource, VideoEncoder,
+    platform::audio::{AudioFrame, AudioSource, PERIOD as AUDIO_PERIOD},
     platform::{AdaptiveEncoder, Device, Scaler, output_size, primary},
 };
 use std::{
@@ -133,5 +134,195 @@ impl Host {
             feedback,
             writer,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioNotice {
+    Available,
+    Unavailable,
+}
+
+pub struct AudioPipeline {
+    stop: Arc<AtomicBool>,
+    writer: JoinHandle<()>,
+}
+
+impl Drop for AudioPipeline {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.writer.abort();
+    }
+}
+
+impl Host {
+    pub fn audio(&self, notices: UnboundedSender<AudioNotice>) -> AudioPipeline {
+        let track = self.audio_track.clone();
+        AudioPipeline::spawn(notices, AudioSource::new, move |sample| {
+            let track = track.clone();
+            async move { track.write_sample(&sample).await.is_ok() }
+        })
+    }
+}
+
+trait AudioInput {
+    fn poll(&mut self, now: Instant);
+    fn frame(&mut self, now: Instant) -> Option<AudioFrame>;
+}
+impl AudioInput for AudioSource {
+    fn poll(&mut self, now: Instant) {
+        self.poll(now);
+    }
+    fn frame(&mut self, now: Instant) -> Option<AudioFrame> {
+        self.next_frame(now)
+    }
+}
+
+impl AudioPipeline {
+    fn spawn<S: AudioInput, F: Future<Output = bool> + Send>(
+        notices: UnboundedSender<AudioNotice>,
+        open: impl FnOnce() -> Result<S> + Send + 'static,
+        write: impl Fn(Sample) -> F + Send + 'static,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let (tx, mut rx) = mpsc::channel(2);
+        let failure = notices.clone();
+        let writer = tokio::spawn(async move {
+            while let Some(sample) = rx.recv().await {
+                if !write(sample).await {
+                    let _ = failure.send(AudioNotice::Unavailable);
+                    break;
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            let result = open().and_then(|source| {
+                run_audio(
+                    source,
+                    &notices,
+                    Instant::now(),
+                    |deadline| {
+                        std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                        (!stopped.load(Ordering::Acquire) && !tx.is_closed()).then(Instant::now)
+                    },
+                    |sample| {
+                        // Never let a stalled network writer block shutdown or build a backlog.
+                        if !stopped.load(Ordering::Acquire) {
+                            let _ = tx.try_send(sample);
+                        }
+                    },
+                )
+            });
+            if let Err(err) = result {
+                eprintln!("Audio capture failed: {err:#}");
+                let _ = notices.send(AudioNotice::Unavailable);
+            }
+        });
+        Self { stop, writer }
+    }
+}
+
+fn run_audio(
+    mut source: impl AudioInput,
+    notices: &UnboundedSender<AudioNotice>,
+    mut deadline: Instant,
+    mut wait: impl FnMut(Instant) -> Option<Instant>,
+    mut write: impl FnMut(Sample),
+) -> Result<()> {
+    let mut encoder = AudioEncoder::new()?;
+    let mut last = None;
+    while let Some(midpoint) = wait(deadline + AUDIO_PERIOD / 2) {
+        source.poll(midpoint);
+        deadline += AUDIO_PERIOD;
+        let Some(now) = wait(deadline) else {
+            break;
+        };
+        let frame = source.frame(now);
+        let state = if frame.is_some() {
+            AudioNotice::Available
+        } else {
+            AudioNotice::Unavailable
+        };
+        if last != Some(state) {
+            let _ = notices.send(state);
+            last = Some(state);
+        }
+        write(Sample {
+            data: encoder.encode(&frame.unwrap_or([0.; 1920]))?.into(),
+            duration: AUDIO_PERIOD,
+            ..Default::default()
+        });
+        if now >= deadline + AUDIO_PERIOD {
+            deadline = now;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod audio_tests {
+    use super::*;
+
+    struct Fake(usize, Option<std::sync::mpsc::Sender<()>>);
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            if let Some(done) = self.1.take() {
+                let _ = done.send(());
+            }
+        }
+    }
+    impl AudioInput for Fake {
+        fn poll(&mut self, _: Instant) {}
+        fn frame(&mut self, _: Instant) -> Option<AudioFrame> {
+            self.0 += 1;
+            match self.0 {
+                1..=25 => Some([0.; 1920]),
+                26..=50 => None,
+                _ => Some([0.1; 1920]),
+            }
+        }
+    }
+
+    #[test]
+    fn audio_clock_and_recovery() -> Result<()> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        let mut samples = Vec::new();
+        run_audio(
+            Fake(0, None),
+            &tx,
+            start,
+            |t| (t <= start + Duration::from_secs(2)).then_some(t),
+            |s| samples.push(s),
+        )?;
+        assert_eq!(samples.len(), 100);
+        assert!(
+            samples
+                .iter()
+                .all(|s| s.duration == Duration::from_millis(20) && !s.data.is_empty())
+        );
+        assert!(samples[..50].iter().all(|s| s.data.len() <= 10));
+        assert_eq!(rx.try_recv()?, AudioNotice::Available);
+        assert_eq!(rx.try_recv()?, AudioNotice::Unavailable);
+        assert_eq!(rx.try_recv()?, AudioNotice::Available);
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn audio_drop_stops_even_with_blocked_writer() -> Result<()> {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (done, wait) = std::sync::mpsc::channel();
+        let pipeline = AudioPipeline::spawn(
+            tx,
+            move || Ok(Fake(0, Some(done))),
+            |_| std::future::pending(),
+        );
+        assert_eq!(rx.recv().await, Some(AudioNotice::Available));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(pipeline);
+        wait.recv_timeout(Duration::from_secs(1))?;
+        Ok(())
     }
 }

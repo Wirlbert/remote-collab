@@ -8,7 +8,7 @@
 ## 2. 傳輸（`crates/transport`）
 
 - [x] 2.1 依 design D4 註冊 Opus 並新增 sendonly 音訊 transceiver（PT 111、stream id `desktop`）；驗證：擴充 `h264_sendonly_offer` 測試，Offer 依序含 `m=video`（H.264 sendonly）、`m=audio`（`opus/48000/2`、`useinbandfec=1`、sendonly）與 datachannel；ICE restart 後的 Offer 仍含相同的音訊 m-line
-- [ ] 2.2 `stream.rs` 新增 `AudioPipeline`：以 20 ms 節拍從音框來源取資料、編碼、寫入音訊軌；drop 後 1 秒內結束；擷取不可用與恢復以通知回報；驗證：以假音框來源與假時鐘的測試——2 秒內寫出 100 個 `duration = 20 ms` 的樣本、來源暫停時仍以靜音音框維持節拍、drop 後 1 秒內執行緒結束、來源回報不可用時送出對應通知且不 panic
+- [x] 2.2 `stream.rs` 新增 `AudioPipeline`：以 20 ms 節拍從音框來源取資料、編碼、寫入音訊軌；drop 後 1 秒內結束；擷取不可用與恢復以通知回報；驗證：以假音框來源與假時鐘的測試——2 秒內寫出 100 個 `duration = 20 ms` 的樣本、來源暫停時仍以靜音音框維持節拍、drop 後 1 秒內執行緒結束、來源回報不可用時送出對應通知且不 panic
 - [ ] 2.3 control 通道新增 `audio` 通知（design D5）；驗證：序列化測試涵蓋 `on`／`off`／`unavailable`；確認既有 Guest 解析路徑對未知 `t` 不會中斷會話（補一個測試）
 
 ## 3. Host 端（`crates/core`、`apps/desktop/src-tauri`、Host 介面）
