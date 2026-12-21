@@ -18,11 +18,12 @@ export function position(video: HTMLVideoElement, event: MouseEvent, captured = 
   if (x >= 0 && x <= 1 && y >= 0 && y <= 1) return { x, y }
 }
 
-export function capturePointer(video: HTMLVideoElement, send: SendInput, signal: AbortSignal) {
+export function capturePointer(video: HTMLVideoElement, send: SendInput, signal: AbortSignal, controlling = () => true) {
   const buttons = ["left", "middle", "right"]
   const pressed = new Set<number>()
   let frame: number | undefined
   let pending: ReturnType<typeof position>
+  let last: ReturnType<typeof position>
   let horizontal = 0, vertical = 0
   function cancel() {
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -30,8 +31,16 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
     pending = undefined
   }
   function flush() {
-    if (pending) send({ t: "move", ...pending })
+    if (pending && (!last || Math.max(Math.abs(last.x - pending.x), Math.abs(last.y - pending.y)) >= 1 / 4000)) {
+      send({ t: controlling() ? "move" : "presence", ...pending })
+      last = pending
+    }
     cancel()
+  }
+  function hide() {
+    cancel()
+    if (last) send({ t: "presence", hidden: true })
+    last = undefined
   }
   function reset() {
     pressed.clear()
@@ -39,12 +48,15 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
     cancel()
   }
   function release() {
+    hide()
     reset()
-    send({ t: "release" })
+    if (controlling()) send({ t: "release" })
   }
   function button(event: PointerEvent) {
+    if (!controlling()) return
     const down = event.type === "pointerdown"
-    const point = position(video, event, !down && pressed.has(event.button))
+    const inside = position(video, event)
+    const point = inside ?? (!down && pressed.has(event.button) ? position(video, event, true) : undefined)
     if (!buttons[event.button] || (!down && !pressed.has(event.button))) return
     if (!point) {
       if (!down) release()
@@ -57,18 +69,22 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
       pressed.add(event.button)
     } else pressed.delete(event.button)
     send({ t: "button", ...point, button: buttons[event.button], down })
+    last = point
+    if (!inside) hide()
   }
   video.addEventListener("pointerdown", button, { signal })
   video.addEventListener("pointerup", button, { signal })
   video.addEventListener("pointermove", event => {
-    const point = position(video, event, pressed.size > 0)
-    if (!point) return
+    const point = position(video, event)
+    if (!point || document.hidden) return hide()
     pending = point
     frame ??= requestAnimationFrame(flush)
   }, { signal })
+  video.addEventListener("pointerleave", hide, { signal })
   video.addEventListener("lostpointercapture", () => { if (pressed.size) release() }, { signal })
-  video.addEventListener("contextmenu", event => event.preventDefault(), { signal })
+  video.addEventListener("contextmenu", event => { if (controlling()) event.preventDefault() }, { signal })
   video.addEventListener("wheel", event => {
+    if (!controlling()) return
     event.preventDefault()
     const point = position(video, event)
     if (!point) return
@@ -82,6 +98,7 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
     if (dx || dy) {
       flush()
       send({ t: "wheel", ...point, dx, dy })
+      last = point
     }
   }, { passive: false, signal })
   window.addEventListener("blur", release, { signal })

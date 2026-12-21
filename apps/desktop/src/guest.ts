@@ -39,6 +39,7 @@ export class Viewer {
   private iceDown = false
   private pendingEpoch?: number
   private negotiation = Promise.resolve()
+  private tracking?: AbortController
   private capture?: AbortController
   private keyboard?: ReturnType<typeof captureKeyboard>
   private menu = new RemoteMenu()
@@ -58,8 +59,23 @@ export class Viewer {
       this.suspended = false
       this.clearTip()
     }
-    if (this.allowed && !this.suspended && channel?.readyState === "open") {
+    const tracking = !this.suspended && channel?.readyState === "open"
+    this.video.style.pointerEvents = tracking ? "auto" : "none"
+    if (tracking && !this.tracking) {
+      this.tracking = new AbortController()
+      const { signal } = this.tracking
+      this.resetPointer = capturePointer(this.video, message => {
+        if ((!this.menu.active || message.hidden) && !signal.aborted && channel.readyState === "open")
+          channel.send(JSON.stringify({ v: 1, ...message }))
+      }, signal, () => this.controlling)
+    } else if (!tracking) {
+      this.tracking?.abort()
+      this.tracking = undefined
+      this.resetPointer = undefined
+    }
+    if (this.allowed && tracking) {
       if (this.capture) return
+      this.resetPointer?.()
       this.capture = new AbortController()
       const { signal } = this.capture
       const send: SendInput = message => {
@@ -78,19 +94,17 @@ export class Viewer {
         }
         this.video.parentElement?.querySelector<HTMLElement>(".remote-keyboard")?.focus({ preventScroll: true })
       }, { signal })
-      this.resetPointer = capturePointer(this.video, send, signal)
       this.keyboard = captureKeyboard(this.video, send, message => this.show(message), signal, () => this.menu.active)
     } else {
       this.clearTip()
       this.menu.close()
       this.toolbar.hidden = true
       this.keyboard = undefined
-      this.resetPointer = undefined
+      if (this.capture) this.resetPointer?.()
       this.capture?.abort()
       this.capture = undefined
       if (this.suspended) this.show("重新連線中，暫時無法操作", true)
     }
-    this.video.style.pointerEvents = this.controlling ? "auto" : "none"
     this.status(this.controlling)
   }
 
@@ -173,6 +187,7 @@ export class Viewer {
       const ended = () => {
         if (pc !== this.pc) return
         this.allowed = false
+        this.input = undefined
         this.syncInput()
         report("bye")
       }

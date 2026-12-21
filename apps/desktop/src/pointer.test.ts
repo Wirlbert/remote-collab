@@ -42,7 +42,8 @@ test("coalesces movement, captures valid clicks, releases on blur and cancels on
   expect(send).toHaveBeenLastCalledWith({ t: "release" })
   scope.abort()
   video.dispatchEvent(point("pointerdown"))
-  expect(send).toHaveBeenCalledTimes(4)
+  expect(send).toHaveBeenNthCalledWith(4, { t: "presence", hidden: true })
+  expect(send).toHaveBeenCalledTimes(5)
 })
 
 test.each([[0, 100], [1, 3], [2, 1]])("wheel mode %s", (deltaMode, distance) => {
@@ -61,6 +62,7 @@ test("captured frame drag released in the letterbox ends at the image edge", () 
   capturePointer(video, send, controller.signal)
   video.dispatchEvent(point("pointerdown"))
   video.dispatchEvent(point("pointerup", 410, 40))
-  expect(send).toHaveBeenLastCalledWith({ t: "button", x: 0.5, y: 0, button: "left", down: false })
+  expect(send).toHaveBeenNthCalledWith(2, { t: "button", x: 0.5, y: 0, button: "left", down: false })
+  expect(send).toHaveBeenLastCalledWith({ t: "presence", hidden: true })
   controller.abort()
 })
