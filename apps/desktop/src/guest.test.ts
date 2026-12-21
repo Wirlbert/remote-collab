@@ -583,7 +583,85 @@ test("audio has its own stream, retries blocked playback and clears on disconnec
   speaker.click()
   await Promise.resolve()
   expect(audio.play).toHaveBeenCalledTimes(2)
-  expect(speaker.hidden).toBe(true)
+  expect(speaker.textContent).toContain("靜音")
   ui.update({ status: "Ended" })
   expect(audio.srcObject).toBeNull()
+})
+
+async function soundFixture(sdp = "m=audio 9 UDP/TLS/RTP/SAVPF 111") {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp })
+  ui.update({ status: "Connected" })
+  const channel = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel })
+  return {
+    audio: document.querySelector("audio")!,
+    speaker: document.querySelector<HTMLButtonElement>("#speaker")!,
+    volume: document.querySelector<HTMLInputElement>("#volume")!,
+    notice: (state: string) => channel.onmessage({ data: JSON.stringify({ t: "audio", state }) }),
+    end: () => ui.update({ status: "Ended" }),
+  }
+}
+
+test("view-only fullscreen volume and mute persist across sessions", async () => {
+  const first = await soundFixture()
+  first.notice("on")
+  window.dispatchEvent(new KeyboardEvent("keydown", { code: "F11" }))
+  window.dispatchEvent(new MouseEvent("pointermove", { clientY: 2 }))
+  expect(document.querySelector(".fullscreen #fullscreen-bar.revealed")?.contains(first.speaker)).toBe(true)
+  first.volume.value = "40"
+  first.volume.dispatchEvent(new Event("input"))
+  first.speaker.click()
+  expect(first.audio.muted).toBe(true)
+  expect(first.audio.volume).toBe(0.4)
+  first.end()
+  const second = await soundFixture()
+  expect(second.audio.muted).toBe(true)
+  expect(second.volume.value).toBe("40")
+  second.speaker.click()
+  expect(second.audio.muted).toBe(false)
+  expect(second.audio.volume).toBe(0.4)
+  second.end()
+  localStorage.removeItem("remote-collab.audio")
+})
+
+test.each(["bad json", '{"muted":true,"volume":2}'])("invalid audio preferences %s use defaults", async value => {
+  localStorage.setItem("remote-collab.audio", value)
+  const session = await soundFixture()
+  expect(session.audio.volume).toBe(1)
+  expect(session.audio.muted).toBe(false)
+  session.end()
+  localStorage.removeItem("remote-collab.audio")
+})
+
+test("audio notices disable both controls and take priority over the legacy timeout", async () => {
+  const { speaker, volume, notice, end } = await soundFixture("m=video 9")
+  notice("off")
+  vi.advanceTimersByTime(3000)
+  expect(speaker.textContent).toBe("對方已關閉聲音分享")
+  expect(speaker.disabled && volume.disabled).toBe(true)
+  notice("unavailable")
+  expect(speaker.textContent).toBe("對方電腦的聲音無法分享")
+  expect(speaker.disabled && volume.disabled).toBe(true)
+  notice("on")
+  expect(speaker.disabled || volume.disabled).toBe(false)
+  end()
+})
+
+test("only a missing audio m-line without notices triggers legacy status after 3s", async () => {
+  const old = await soundFixture("m=video 9")
+  vi.advanceTimersByTime(2999)
+  expect(old.speaker.disabled).toBe(false)
+  vi.advanceTimersByTime(1)
+  expect(old.speaker.textContent).toBe("對方未分享聲音")
+  expect(old.speaker.disabled && old.volume.disabled).toBe(true)
+  old.end()
+  const current = await soundFixture("v=0\r\nm=audio 9")
+  vi.advanceTimersByTime(3000)
+  expect(current.speaker.disabled).toBe(false)
+  current.end()
 })

@@ -1,3 +1,4 @@
+import { GuestAudio } from "./guestAudio"
 import { HostCursor } from "./hostCursor"
 import { RemoteMenu, validMenu, validWindows } from "./menu"
 import { blockedReporter, captureKeyboard } from "./keyboard"
@@ -47,27 +48,12 @@ export class Viewer {
   private resetPointer?: () => void
 
   readonly cursor: HostCursor
+  readonly sound: GuestAudio
 
   constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void,
-    private toolbar: HTMLElement, private speaker: HTMLButtonElement, private audio: HTMLAudioElement) {
+    private toolbar: HTMLElement, audio: HTMLAudioElement) {
     this.cursor = new HostCursor(video)
-    speaker.onclick = () => void this.playAudio()
-  }
-
-  private async playAudio() {
-    const stream = this.audio.srcObject
-    if (!stream) return
-    try {
-      await this.audio.play()
-      if (this.audio.srcObject === stream) this.speaker.hidden = true
-    } catch {
-      if (this.audio.srcObject === stream) this.speaker.hidden = false
-    }
-  }
-
-  private clearAudio() {
-    this.audio.srcObject = null
-    this.speaker.hidden = true
+    this.sound = new GuestAudio(audio, toolbar.parentElement!)
   }
 
   get controlling() { return !!this.capture }
@@ -150,6 +136,7 @@ export class Viewer {
       if (pc !== this.pc) return
       await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
       if (pc !== this.pc) return
+      this.sound.offer(signal.sdp)
       for (const candidate of this.queued.splice(0)) await pc.addIceCandidate(candidate)
       const local = await pc.createAnswer()
       await pc.setLocalDescription(local)
@@ -188,8 +175,7 @@ export class Viewer {
     pc.ontrack = event => {
       if (pc !== this.pc) return
       if (event.track.kind === "audio") {
-        this.audio.srcObject = new MediaStream([event.track])
-        void this.playAudio()
+        this.sound.attach(event.track)
         return
       }
       if (event.track.kind !== "video") return
@@ -216,7 +202,7 @@ export class Viewer {
       const ended = () => {
         if (pc !== this.pc) return
         channel.onmessage = null
-        this.clearAudio()
+        this.sound.reset()
         this.cursor.hide()
         this.allowed = false
         this.input = undefined
@@ -227,6 +213,7 @@ export class Viewer {
         if (pc !== this.pc || typeof e.data !== "string") return
         let notice
         try { notice = JSON.parse(e.data) } catch { return }
+        if (notice?.t === "audio") return this.sound.notice(notice.state)
         if (notice?.t === "bye") return ended()
         if (notice?.t === "cursor" && !this.suspended) this.cursor.notice(notice)
         if (notice?.t === "resync" && Number.isInteger(notice.epoch)
@@ -277,7 +264,7 @@ export class Viewer {
     this.channel = undefined
     this.queued = []
     pc?.close()
-    this.clearAudio()
+    this.sound.reset()
     this.video.srcObject = null
   }
 }

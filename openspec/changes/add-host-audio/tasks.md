@@ -19,7 +19,7 @@
 ## 4. Guest 端
 
 - [x] 4.1 `guest.ts` 依 design D7：音訊軌接到獨立的 `<audio>`、`play()` 被拒時進入「點一下開啟聲音」狀態、連線結束時清空；驗證：`guest.test.ts` 新增——收到 `kind: "audio"` 的軌設定到 `<audio>` 而 `<video>` 不變、`play()` 拒絕後按鈕狀態與點擊後重試、中斷時 `srcObject` 清空
-- [ ] 4.2 喇叭按鈕（靜音、音量 0–100%、`localStorage` 保存、全螢幕浮出工具列可用）與依 `audio` 通知／缺少音訊 m-line 顯示的狀態文字（design D5）；驗證：Vitest 測試靜音與音量保存後新會話沿用、`localStorage` 內容損壞時用預設值、`off`／`unavailable`／舊版 Host（3 秒內無通知且 SDP 無 `m=audio`）各自的文字與停用狀態
+- [x] 4.2 喇叭按鈕（靜音、音量 0–100%、`localStorage` 保存、全螢幕浮出工具列可用）與依 `audio` 通知／缺少音訊 m-line 顯示的狀態文字（design D5）；驗證：Vitest 測試靜音與音量保存後新會話沿用、`localStorage` 內容損壞時用預設值、`off`／`unavailable`／舊版 Host（3 秒內無通知且 SDP 無 `m=audio`）各自的文字與停用狀態
 
 ## 5. 文件與驗證
 

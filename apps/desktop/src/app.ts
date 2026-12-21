@@ -87,6 +87,7 @@ export function mount(root: HTMLElement, invoke: Command) {
         <div id="fullscreen-bar">
           <button type="button" id="exit-fullscreen" hidden>離開全螢幕</button>
           <button type="button" id="speaker" hidden>點一下開啟聲音</button>
+          <input type="range" id="volume" aria-label="音量" min="0" max="100" value="100" hidden>
           <div id="system-keys" role="group" aria-label="系統按鍵" hidden>
             <button type="button" data-code="F11">送出 F11</button>
             <button type="button" data-code="F4">Alt+F4</button>
@@ -126,7 +127,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     if (watching && !video.hidden && !interrupted)
       el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
   }
-  const viewer = new Viewer(video, send, guestStatus, el("system-keys"), el("speaker"), root.querySelector("audio")!)
+  const viewer = new Viewer(video, send, guestStatus, el("system-keys"), root.querySelector("audio")!)
   const screen = fullscreen(el("fullscreen-bar"), invoke, error, viewer.cursor.layout)
   const showMode = (guest: boolean) => {
     if (active) return
@@ -252,6 +253,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       el("join").hidden = active
       el("leave").hidden = !active
       screen.connected(sharing)
+      if (sharing) viewer.sound.ready()
       video.hidden = !sharing
       guestStatus(viewer.controlling)
       root.classList.toggle("playing", sharing)

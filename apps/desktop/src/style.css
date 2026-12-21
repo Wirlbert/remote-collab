@@ -95,6 +95,8 @@ body.fullscreen { overflow: hidden; background: black }
   gap: 8px; padding: 6px 12px; background: #f2f6f5; flex-wrap: wrap
 }
 body:not(.fullscreen) #fullscreen-bar:has(#system-keys[hidden]):has(#speaker[hidden]) { display: none }
+#volume { width: 104px; accent-color: #05665d; cursor: pointer }
+#volume:disabled { cursor: default }
 #system-keys { display: flex; gap: 6px; align-items: center; justify-content: center; flex-wrap: wrap }
 #system-keys small { color: #526662; font-size: 13px }
 .fullscreen #fullscreen-bar {
