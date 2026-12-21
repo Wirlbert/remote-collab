@@ -40,6 +40,7 @@ export class Viewer {
   private pendingEpoch?: number
   private negotiation = Promise.resolve()
   private capture?: AbortController
+  private keyboard?: ReturnType<typeof captureKeyboard>
   private menu = new RemoteMenu()
   private resetPointer?: () => void
 
@@ -64,10 +65,11 @@ export class Viewer {
         if (!this.menu.active && !signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
       }
       this.resetPointer = capturePointer(this.video, send, signal)
-      captureKeyboard(this.video, send, message => this.show(message), signal)
+      this.keyboard = captureKeyboard(this.video, send, message => this.show(message), signal, () => this.menu.active)
     } else {
       this.clearTip()
       this.menu.close()
+      this.keyboard = undefined
       this.resetPointer = undefined
       this.capture?.abort()
       this.capture = undefined
@@ -176,6 +178,7 @@ export class Viewer {
               this.input.send(JSON.stringify({ v: 1, t: "menu", token: notice.token, id }))
           })
         }
+        if (notice?.t === "combo.unverified") this.keyboard?.unverified()
         if (notice?.t === "input.blocked" && this.controlling) this.reportBlocked(notice.reason)
         if (notice?.t === "control" && typeof notice.enabled === "boolean") {
           this.allowed = notice.enabled
