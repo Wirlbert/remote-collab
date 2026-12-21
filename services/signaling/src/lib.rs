@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+use subtle::ConstantTimeEq;
 use tokio::{net::TcpListener, sync::mpsc, time};
 use uuid::Uuid;
 
@@ -37,11 +38,30 @@ struct Registration {
     expires_at: i64,
 }
 
+pub const DEFAULT_GRACE_SECS: u64 = 60;
+
+struct Member {
+    id: Id,
+    token: String,
+    offline_until: Option<i64>,
+}
+
+impl Member {
+    fn new(id: Id) -> Self {
+        Self {
+            id,
+            token: format!("{:032x}", rand::random::<u128>()),
+            offline_until: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Lobby {
     attempts: HashMap<IpAddr, VecDeque<i64>>,
     requests: HashMap<Id, Request>,
-    sessions: HashMap<Id, (Id, Id)>,
+    sessions: HashMap<Id, [Member; 2]>,
+    grace_ms: i64,
     peers: HashMap<Id, mpsc::Sender<Message>>,
     codes: HashMap<String, Registration>,
 }
@@ -70,6 +90,26 @@ impl Lobby {
     }
 
     fn expire(&mut self, now: i64) {
+        let expired: Vec<_> = self
+            .sessions
+            .extract_if(|_, pair| {
+                pair.iter()
+                    .any(|m| m.offline_until.is_some_and(|until| until <= now))
+            })
+            .collect();
+        for (session_id, pair) in expired {
+            for member in pair {
+                if member.offline_until.is_none() {
+                    self.send(
+                        member.id,
+                        Message::PeerLeft {
+                            session_id,
+                            reason: Departure::Disconnected,
+                        },
+                    );
+                }
+            }
+        }
         self.attempts.retain(|_, times| {
             while times.front().is_some_and(|t| now - t >= 60_000) {
                 times.pop_front();
@@ -135,38 +175,48 @@ impl Lobby {
                 self.join(id, code, device_name, now, ip)
             }
             Message::Decision { request_id, accept } => self.decide(id, request_id, accept, now),
+            Message::Resume {
+                session_id,
+                resume_token,
+            } => self.resume(id, session_id, &resume_token, now),
             Message::Signal {
                 session_id,
                 payload,
             } => {
-                if let Some(&(sid, peer)) = self.sessions.get(&id)
-                    && sid == session_id
-                {
-                    self.send(
-                        peer,
-                        Message::Signal {
-                            session_id,
-                            payload,
-                        },
-                    );
+                if let Some(other) = self.other(id, session_id) {
+                    if other.offline_until.is_none() {
+                        self.send(
+                            other.id,
+                            Message::Signal {
+                                session_id,
+                                payload,
+                            },
+                        );
+                    }
                 } else {
                     self.error(id, ErrorCode::BadRequest);
                 }
             }
-            Message::Leave { session_id }
-                if self
-                    .sessions
-                    .get(&id)
-                    .is_some_and(|(sid, _)| *sid == session_id) =>
-            {
-                self.leave(id, Departure::Left)
+            Message::Leave { session_id } => {
+                if let Some(other) = self.other(id, session_id) {
+                    self.send(
+                        other.id,
+                        Message::PeerLeft {
+                            session_id,
+                            reason: Departure::Left,
+                        },
+                    );
+                    self.sessions.remove(&session_id);
+                } else {
+                    self.error(id, ErrorCode::BadRequest);
+                }
             }
             _ => self.error(id, ErrorCode::BadRequest),
         }
     }
 
     fn busy(&self, id: Id) -> bool {
-        self.sessions.contains_key(&id)
+        self.sessions.values().flatten().any(|m| m.id == id)
             || self.codes.values().any(|r| r.host == id)
             || self.requests.values().any(|r| r.guest == id)
     }
@@ -241,23 +291,23 @@ impl Lobby {
             return self.error(host, ErrorCode::CodeExpired);
         };
         let session_id = Id::new_v4();
-        self.sessions.insert(host, (session_id, guest));
-        self.sessions.insert(guest, (session_id, host));
+        let pair = [Member::new(host), Member::new(guest)];
         self.send(
             guest,
             Message::Accepted {
                 session_id,
                 host_name: reg.name,
-                resume_token: None,
+                resume_token: Some(pair[1].token.clone()),
             },
         );
         self.send(
             host,
             Message::Started {
                 session_id,
-                resume_token: None,
+                resume_token: Some(pair[0].token.clone()),
             },
         );
+        self.sessions.insert(session_id, pair);
     }
 
     fn cancel_requests(&mut self, host: Id) {
@@ -271,15 +321,39 @@ impl Lobby {
         }
     }
 
-    fn leave(&mut self, id: Id, reason: Departure) {
-        if let Some((session_id, peer)) = self.sessions.remove(&id) {
-            self.sessions.remove(&peer);
-            self.send(peer, Message::PeerLeft { session_id, reason });
+    fn other(&self, id: Id, session_id: Id) -> Option<&Member> {
+        let [host, guest] = self.sessions.get(&session_id)?;
+        if id == host.id {
+            Some(guest)
+        } else if id == guest.id {
+            Some(host)
+        } else {
+            None
         }
     }
 
-    fn disconnect(&mut self, id: Id) {
-        self.leave(id, Departure::Disconnected);
+    fn resume(&mut self, id: Id, session_id: Id, token: &str, now: i64) {
+        if !self.busy(id)
+            && let Some(pair) = self.sessions.get_mut(&session_id)
+        {
+            let matches = pair
+                .each_ref()
+                .map(|m| bool::from(m.token.as_bytes().ct_eq(token.as_bytes())));
+            for (member, valid) in pair.iter_mut().zip(matches) {
+                if valid && member.offline_until.is_some_and(|until| until > now) {
+                    member.id = id;
+                    member.offline_until = None;
+                    return self.send(id, Message::Resumed { session_id });
+                }
+            }
+        }
+        self.error(id, ErrorCode::ResumeFailed);
+    }
+
+    fn disconnect(&mut self, id: Id, now: i64) {
+        if let Some(member) = self.sessions.values_mut().flatten().find(|m| m.id == id) {
+            member.offline_until = Some(now.saturating_add(self.grace_ms));
+        }
         self.cancel_requests(id);
         let cancelled: Vec<_> = self.requests.extract_if(|_, r| r.guest == id).collect();
         for (request_id, request) in cancelled {
@@ -314,6 +388,9 @@ async fn connection(mut socket: WebSocket, lobby: Shared, clock: Clock, ip: IpAd
         tokio::select! {
             packet=socket.recv()=>match packet {
                 Some(Ok(Wire::Text(s)))=>match Message::decode(&s) {
+                    Ok(Message::Ping)=>{
+                        if socket.send(Wire::Text(Message::Pong.encode().into())).await.is_err(){break;}
+                    }
                     Ok(msg)=>lobby.lock().unwrap().receive(id,msg,clock(),ip),
                     Err(code)=>{
                         let _=socket.send(Wire::Text(error(code).encode().into())).await;
@@ -332,11 +409,15 @@ async fn connection(mut socket: WebSocket, lobby: Shared, clock: Clock, ip: IpAd
             }
         }
     }
-    lobby.lock().unwrap().disconnect(id);
+    lobby.lock().unwrap().disconnect(id, clock());
 }
 
 pub async fn serve(listener: TcpListener) -> std::io::Result<()> {
-    serve_with_clock(listener, || {
+    serve_with_grace(listener, DEFAULT_GRACE_SECS).await
+}
+
+pub async fn serve_with_grace(listener: TcpListener, secs: u64) -> std::io::Result<()> {
+    serve_configured(listener, secs, || {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -349,7 +430,20 @@ pub async fn serve_with_clock(
     listener: TcpListener,
     now: impl Fn() -> i64 + Send + Sync + 'static,
 ) -> std::io::Result<()> {
-    let lobby = Shared::default();
+    serve_configured(listener, DEFAULT_GRACE_SECS, now).await
+}
+
+async fn serve_configured(
+    listener: TcpListener,
+    secs: u64,
+    now: impl Fn() -> i64 + Send + Sync + 'static,
+) -> std::io::Result<()> {
+    let grace_ms = i64::try_from(Duration::from_secs(secs).as_millis())
+        .map_err(|_| std::io::Error::other("resume grace too large"))?;
+    let lobby = Arc::new(Mutex::new(Lobby {
+        grace_ms,
+        ..Default::default()
+    }));
     let clock: Clock = Arc::new(now);
     let app = Router::new()
         .route("/ws", get(upgrade))
@@ -365,5 +459,77 @@ pub async fn serve_with_clock(
             result=&mut server=>return result,
             _=tick.tick()=>lobby.lock().unwrap().expire(clock()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use collab_core::protocol::Payload;
+
+    fn peer(lobby: &mut Lobby) -> (Id, mpsc::Receiver<Message>) {
+        let id = Id::new_v4();
+        let (tx, rx) = mpsc::channel(16);
+        lobby.peers.insert(id, tx);
+        (id, rx)
+    }
+    #[test]
+    fn wrong_token_preserves_offline_role_and_relay_resumes() {
+        let mut lobby = Lobby {
+            grace_ms: 1000,
+            ..Default::default()
+        };
+        let (host, mut host_rx) = peer(&mut lobby);
+        let (guest, _) = peer(&mut lobby);
+        let (new, mut rx) = peer(&mut lobby);
+        let session_id = Id::new_v4();
+        let pair = [Member::new(host), Member::new(guest)];
+        let token = pair[1].token.clone();
+        assert_ne!(pair[0].token, token);
+        assert_eq!(token.len(), 32);
+        lobby.sessions.insert(session_id, pair);
+        lobby.resume(new, session_id, &token, 0);
+        assert_eq!(rx.try_recv().unwrap(), error(ErrorCode::ResumeFailed));
+        lobby.disconnect(guest, 1);
+        lobby.resume(new, session_id, &"z".repeat(32), 2);
+        assert_eq!(rx.try_recv().unwrap(), error(ErrorCode::ResumeFailed));
+        assert_eq!(lobby.sessions[&session_id][1].offline_until, Some(1001));
+        let signal = Message::Signal {
+            session_id,
+            payload: Payload::Offer { sdp: "s".into() },
+        };
+        let ip = IpAddr::from([127, 0, 0, 1]);
+        lobby.receive(host, signal.clone(), 3, ip);
+        assert!(host_rx.try_recv().is_err());
+        lobby.resume(new, session_id, &token, 4);
+        assert_eq!(rx.try_recv().unwrap(), Message::Resumed { session_id });
+        lobby.receive(host, signal.clone(), 1002, ip);
+        assert_eq!(rx.try_recv().unwrap(), signal);
+        assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn expiry_notifies_once_and_removes_session() {
+        let mut lobby = Lobby {
+            grace_ms: 60000,
+            ..Default::default()
+        };
+        let (host, _) = peer(&mut lobby);
+        let (guest, mut rx) = peer(&mut lobby);
+        let session_id = Id::new_v4();
+        lobby
+            .sessions
+            .insert(session_id, [Member::new(host), Member::new(guest)]);
+        lobby.disconnect(host, 10);
+        lobby.expire(60009);
+        assert!(rx.try_recv().is_err());
+        lobby.expire(60010);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Message::PeerLeft {
+                session_id,
+                reason: Departure::Disconnected
+            }
+        );
+        assert!(lobby.sessions.is_empty());
     }
 }

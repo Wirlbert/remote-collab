@@ -3716,6 +3716,7 @@ dependencies = [
  "core",
  "futures-util",
  "rand",
+ "subtle",
  "tokio",
  "tokio-tungstenite 0.28.0",
  "uuid",
