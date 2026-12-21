@@ -159,7 +159,7 @@ async fn offer(settings: &Config, tx: &UnboundedSender<Event>) -> anyhow::Result
 fn notice_failure_event(notice: &InputNotice) -> Option<Event> {
     match notice {
         InputNotice::Blocked { .. } => None,
-        InputNotice::Control { .. } => Some(Event::IceFailed),
+        InputNotice::Resync { .. } | InputNotice::Control { .. } => Some(Event::IceFailed),
     }
 }
 
@@ -264,6 +264,7 @@ async fn bridge(
                             emit("session://control",json!({"enabled":enabled}));
                             host.set_control(enabled).await
                         }
+                        InputNotice::Resync{epoch}=>host.resync(epoch).await,
                         InputNotice::Blocked{reason}=>host.input_blocked(reason).await,
                     };
                     if let Err(e) = result {

@@ -83,6 +83,9 @@ pub enum Input {
         name: Shortcut,
     },
     Release,
+    Resync {
+        epoch: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Serialize)]
@@ -98,6 +101,8 @@ pub enum Reason {
 #[derive(Debug, Serialize)]
 #[serde(tag = "t")]
 pub enum Notice {
+    #[serde(rename = "resync")]
+    Resync { epoch: u32 },
     #[serde(rename = "control")]
     Control { enabled: bool },
     #[serde(rename = "input.blocked")]
@@ -118,14 +123,16 @@ pub enum Reject {
 
 pub fn parse(message: &str) -> Result<Input, Reject> {
     let value: serde_json::Value = serde_json::from_str(message).map_err(|_| Reject::Invalid)?;
-    if value["v"].as_u64() != Some(1) {
+    // The synchronization marker shares its wire format with the control channel.
+    let marker = value["t"] == "resync" && value.get("v").is_none();
+    if !marker && value["v"].as_u64() != Some(1) {
         return Err(Reject::Version);
     }
     match value["t"].as_str() {
         Some("key") => {
             serde_json::from_value::<Key>(value["code"].clone()).map_err(|_| Reject::Code)?;
         }
-        Some("move" | "button" | "wheel" | "shortcut" | "release" | "text") => {}
+        Some("move" | "button" | "wheel" | "shortcut" | "release" | "text" | "resync") => {}
         _ => return Err(Reject::Kind),
     }
     let input: Input = serde_json::from_value(value).map_err(|_| Reject::Invalid)?;
@@ -190,6 +197,35 @@ impl Receiver {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn resync_is_a_u32_on_both_channels() {
+        for epoch in [0, 1, u32::MAX] {
+            let wire = serde_json::to_string(&Notice::Resync { epoch }).unwrap();
+            assert_eq!(wire, format!(r#"{{"t":"resync","epoch":{epoch}}}"#));
+            assert_eq!(parse(&wire), Ok(Input::Resync { epoch }));
+            assert_eq!(
+                parse(&json!({"v":1,"t":"resync","epoch":epoch}).to_string()),
+                Ok(Input::Resync { epoch })
+            );
+        }
+        for epoch in [
+            json!(-1),
+            json!(0.5),
+            json!(4294967296_u64),
+            json!("1"),
+            json!(null),
+        ] {
+            assert_eq!(
+                parse(&json!({"t":"resync","epoch":epoch}).to_string()),
+                Err(Reject::Invalid)
+            );
+        }
+        assert_eq!(
+            parse(r#"{"v":2,"t":"resync","epoch":1}"#),
+            Err(Reject::Version)
+        );
+    }
 
     #[test]
     fn messages() {

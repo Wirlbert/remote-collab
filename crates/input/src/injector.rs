@@ -64,7 +64,15 @@ pub trait Desktop {
     fn edit_command(&mut self, w: Win, command: Shortcut) -> Posted;
 }
 
+#[derive(PartialEq)]
+enum SyncState {
+    Active,
+    Suspended,
+    Awaiting(u32),
+}
+
 pub struct Injector<D> {
+    sync: SyncState,
     desktop: D,
     policy: Policy,
     enabled: Arc<AtomicBool>,
@@ -81,6 +89,7 @@ pub struct Injector<D> {
 impl<D: Desktop> Injector<D> {
     pub fn new(desktop: D, policy: Policy, enabled: Arc<AtomicBool>) -> Self {
         Self {
+            sync: SyncState::Active,
             desktop,
             policy,
             enabled,
@@ -103,8 +112,24 @@ impl<D: Desktop> Injector<D> {
         }
         self.desktop.classify(w, &self.policy)
     }
+    pub fn suspend(&mut self) {
+        self.sync = SyncState::Suspended;
+        self.release();
+    }
+
+    pub fn await_resync(&mut self, epoch: u32) {
+        self.sync = SyncState::Awaiting(epoch);
+    }
+
     pub fn inject(&mut self, input: Input, now: Instant) -> Option<Reason> {
-        if !self.allowed() {
+        // Process the barrier even for viewers, so a later grant can take effect.
+        if let Input::Resync { epoch } = input {
+            if self.sync == SyncState::Awaiting(epoch) {
+                self.sync = SyncState::Active;
+            }
+            return None;
+        }
+        if self.sync != SyncState::Active || !self.allowed() {
             return None;
         }
         let reason = self.dispatch(input, now).err()?;

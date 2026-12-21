@@ -234,3 +234,58 @@ fn denied_targets_are_throttled_independently() {
     }
     assert!(i.desktop.mouse.is_empty());
 }
+
+#[test]
+fn suspend_releases_held_input_without_revoking() {
+    let mut i = fixture();
+    let now = Instant::now();
+    i.inject(button(0., true), now);
+    i.inject(key(), now);
+    i.suspend();
+    assert!(i.allowed());
+    assert_eq!(i.desktop.mouse.last(), Some(&(1, Mouse::Up(Left), vec![])));
+    assert_eq!(i.desktop.keys.last(), Some(&(1, Key::Enter, false)));
+    assert_eq!(i.capture, None);
+}
+#[test]
+fn only_matching_resync_after_resume_opens_the_gate() {
+    let mut i = fixture();
+    let now = Instant::now();
+    i.suspend();
+    i.inject(Input::Resync { epoch: 7 }, now);
+    i.inject(button(0., true), now);
+    i.await_resync(7);
+    for event in [
+        button(1., true),
+        key(),
+        wheel(),
+        Input::Release,
+        Input::Resync { epoch: 6 },
+        button(0., true),
+    ] {
+        assert_eq!(i.inject(event, now), None);
+    }
+    assert!(i.desktop.mouse.is_empty() && i.desktop.keys.is_empty());
+    i.inject(Input::Resync { epoch: 7 }, now);
+    i.inject(button(0., true), now);
+    assert_eq!(i.desktop.mouse.len(), 1);
+}
+#[test]
+fn subsequent_suspension_invalidates_a_late_marker_even_when_viewing() {
+    let mut i = fixture();
+    let now = Instant::now();
+    i.suspend();
+    i.await_resync(1);
+    i.suspend();
+    i.inject(Input::Resync { epoch: 1 }, now);
+    i.inject(wheel(), now);
+    assert!(i.desktop.mouse.is_empty());
+    i.enabled.store(false, Ordering::Release);
+    i.await_resync(2);
+    i.inject(Input::Resync { epoch: 2 }, now);
+    i.inject(wheel(), now);
+    assert!(i.desktop.mouse.is_empty());
+    i.enabled.store(true, Ordering::Release);
+    i.inject(wheel(), now);
+    assert_eq!(i.desktop.mouse.len(), 1);
+}

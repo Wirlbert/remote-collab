@@ -87,6 +87,9 @@ impl Host {
         }
         Ok(())
     }
+    pub async fn resync(&self, epoch: u32) -> Result<()> {
+        send(&self.control, Notice::Resync { epoch }).await
+    }
     pub async fn input_blocked(&self, reason: Reason) -> Result<()> {
         send(&self.control, Notice::Blocked { reason }).await
     }
