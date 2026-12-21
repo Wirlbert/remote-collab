@@ -1,3 +1,5 @@
+mod audio_encoder;
+pub use audio_encoder::AudioEncoder;
 pub mod platform;
 
 use anyhow::Result;
