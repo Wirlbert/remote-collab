@@ -9,6 +9,9 @@ use std::{
 };
 
 mod frame;
+mod menu;
+use menu::Snapshot;
+pub use menu::{Menu, MenuItem, MenuOpen};
 mod scroll;
 use frame::FramePress;
 use scroll::ScrollPress;
@@ -89,6 +92,8 @@ pub trait Desktop {
     fn scroll_bar(&self, w: Win, vertical: bool) -> Option<ScrollBar>;
     fn scroll_percent(&self, w: Win, vertical: bool, percent: f64) -> bool;
     fn post_scroll(&mut self, w: Win, vertical: bool, cmd: ScrollCommand) -> Posted;
+    fn read_menu(&self, w: Win, system: bool, point: Point) -> Option<Menu>;
+    fn menu_command(&mut self, w: Win, system: bool, id: u32) -> Posted;
     fn window_at(&self, p: Point) -> Option<Win>;
     fn root(&self, w: Win) -> Win;
     fn is_window(&self, w: Win) -> bool;
@@ -120,6 +125,9 @@ pub struct Injector<D> {
     keys: Vec<Key>,
     last_click: Option<(Win, Button, Point, Instant)>,
     last_caption: Option<(Win, Point, Instant)>,
+    menu: Option<Snapshot>,
+    menu_token: u32,
+    pending_menu: Option<MenuOpen>,
     scroll: Option<ScrollPress>,
     frame_press: Option<FramePress>,
     position: Option<Point>,
@@ -139,6 +147,9 @@ impl<D: Desktop> Injector<D> {
             keys: vec![],
             last_click: None,
             last_caption: None,
+            menu: None,
+            menu_token: 0,
+            pending_menu: None,
             scroll: None,
             frame_press: None,
             position: None,
@@ -357,6 +368,8 @@ impl<D: Desktop> Injector<D> {
         }
         self.buttons.clear();
         self.last_click = None;
+        self.menu = None;
+        self.pending_menu = None;
         self.end_scroll();
         self.frame_press = None;
         self.last_caption = None;

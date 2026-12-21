@@ -2,6 +2,8 @@ use super::*;
 use Button::Left;
 struct Fake {
     hit: Hit,
+    menu_items: Vec<MenuItem>,
+    selected: Vec<(Win, bool, u32)>,
     scrolls: Vec<(bool, ScrollCommand)>,
     thumb: (i32, i32),
     uia: bool,
@@ -63,6 +65,17 @@ impl Desktop for Fake {
         self.scrolls.push((v, cmd));
         Ok(())
     }
+    fn read_menu(&self, _: Win, _: bool, point: Point) -> Option<Menu> {
+        Some(Menu {
+            handle: 123,
+            anchor: point,
+            items: self.menu_items.clone(),
+        })
+    }
+    fn menu_command(&mut self, w: Win, system: bool, id: u32) -> Posted {
+        self.selected.push((w, system, id));
+        Ok(())
+    }
     fn window_at(&self, p: Point) -> Option<Win> {
         Some(if p.0 < 500 { 1 } else { 2 })
     }
@@ -105,6 +118,8 @@ fn fixture() -> Injector<Fake> {
     Injector::new(
         Fake {
             hit: Hit::Client,
+            menu_items: vec![],
+            selected: vec![],
             scrolls: vec![],
             thumb: (10, 30),
             uia: true,
@@ -486,4 +501,71 @@ fn thumb_prefers_uia_and_falls_back_to_page_adjusted_position() {
             assert_eq!(i.desktop.scrolls, [(true, ScrollCommand::Thumb(90)); 2]);
         }
     }
+}
+
+fn menu_fixture() -> Injector<Fake> {
+    let mut i = fixture();
+    i.desktop.menu_items = vec![
+        MenuItem::Command {
+            label: "Save".into(),
+            enabled: true,
+            checked: false,
+            id: 100,
+        },
+        MenuItem::Command {
+            label: "Disabled".into(),
+            enabled: false,
+            checked: false,
+            id: 101,
+        },
+    ];
+    i
+}
+#[test]
+fn menu_rejects_stale_disabled_missing_and_changed_commands() {
+    for id in [101, 102, 100] {
+        let mut i = menu_fixture();
+        i.open_menu(3, false, (0, 0)).unwrap();
+        let old = i.take_menu().unwrap().token;
+        i.open_menu(3, false, (0, 0)).unwrap();
+        let token = i.take_menu().unwrap().token;
+        assert_eq!(i.select_menu(old, 100), Err(Reason::NoTarget));
+        if id == 100 {
+            i.desktop.menu_items.pop();
+        }
+        assert_eq!(i.select_menu(token, id), Err(Reason::NoTarget));
+        assert!(i.desktop.selected.is_empty());
+    }
+}
+#[test]
+fn menu_checks_classification_and_revoke_before_execution() {
+    for revoke in [true, false] {
+        let mut i = menu_fixture();
+        i.open_menu(3, false, (0, 0)).unwrap();
+        let token = i.take_menu().unwrap().token;
+        if revoke {
+            i.revoke();
+        } else {
+            i.desktop.blocked = Some(Reason::Elevated);
+        }
+        assert_eq!(i.select_menu(token, 100), Err(Reason::NoTarget));
+        assert!(i.desktop.selected.is_empty());
+    }
+}
+#[test]
+fn system_menu_executes_once_and_empty_menu_reports() {
+    let mut i = menu_fixture();
+    let now = Instant::now();
+    i.desktop.hit = Hit::SysMenu;
+    for down in [true, false] {
+        i.inject(button(0.2, down), now);
+    }
+    let menu = i.take_menu().unwrap();
+    assert_eq!(menu.x, 0.2);
+    assert_eq!(i.select_menu(menu.token, 100), Ok(()));
+    assert_eq!(i.select_menu(menu.token, 100), Err(Reason::NoTarget));
+    assert_eq!(i.desktop.selected, [(3, true, 100)]);
+    i.desktop.menu_items.clear();
+    i.inject(button(0., true), now);
+    assert_eq!(i.inject(button(0., false), now), Some(Reason::Menu));
 }

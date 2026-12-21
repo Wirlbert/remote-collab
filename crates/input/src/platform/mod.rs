@@ -18,6 +18,7 @@ use windows::Win32::{
 
 mod classify;
 mod keyboard;
+mod menu;
 mod scroll;
 pub struct WindowsDesktop {
     targets: classify::Targets,
@@ -165,6 +166,16 @@ impl Desktop for WindowsDesktop {
     }
     fn post_scroll(&mut self, w: Win, vertical: bool, cmd: ScrollCommand) -> Posted {
         scroll::send(w, vertical, cmd)
+    }
+    fn read_menu(&self, w: Win, system: bool, point: Point) -> Option<Menu> {
+        menu::read(w, system, point)
+    }
+    fn menu_command(&mut self, w: Win, system: bool, id: u32) -> Posted {
+        if system {
+            post(w, WM_SYSCOMMAND, id as usize, 0)
+        } else {
+            post(w, WM_COMMAND, id as u16 as usize, 0)
+        }
     }
     fn window_at(&self, (x, y): Point) -> Option<Win> {
         // SAFETY: The point is passed by value. A null result is not a valid target.

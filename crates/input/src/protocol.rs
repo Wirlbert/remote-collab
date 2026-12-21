@@ -94,6 +94,7 @@ pub enum Reason {
     Elevated,
     Uwp,
     Nonclient,
+    Menu,
     OwnWindow,
     NoTarget,
 }

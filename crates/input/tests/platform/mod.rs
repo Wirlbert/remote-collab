@@ -25,7 +25,7 @@ unsafe extern "system" fn procedure(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     }
     if matches!(
         msg,
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        WM_COMMAND | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
     ) {
         SEEN.with_borrow_mut(|v| {
             v.push((msg, wp.0, lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32))

@@ -101,7 +101,7 @@ impl<D: Desktop> Injector<D> {
             }
         }
         self.frame_press = Some(press);
-        if matches!(hit, Hit::Unsupported | Hit::Menu | Hit::SysMenu) {
+        if matches!(hit, Hit::Unsupported) {
             return Err(Reason::Nonclient);
         }
         Ok(())
@@ -145,12 +145,18 @@ impl<D: Desktop> Injector<D> {
             return result;
         }
         if up
-            && matches!(press.hit, Hit::Close | Hit::Minimize | Hit::Maximize)
+            && matches!(
+                press.hit,
+                Hit::Close | Hit::Minimize | Hit::Maximize | Hit::Menu | Hit::SysMenu
+            )
             && self.desktop.window_at(p) == Some(press.window)
             && self.desktop.hit_test(press.window, p) == press.hit
             && self.allowed()
         {
             match press.hit {
+                Hit::Menu | Hit::SysMenu => {
+                    return self.open_menu(root, press.hit == Hit::SysMenu, press.start);
+                }
                 Hit::Maximize => return self.toggle(root),
                 Hit::Close => return self.desktop.system_command(root, SystemCommand::Close),
                 Hit::Minimize => return self.desktop.system_command(root, SystemCommand::Minimize),

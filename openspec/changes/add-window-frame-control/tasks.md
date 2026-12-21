@@ -8,7 +8,7 @@
 ## 2. 捲軸與選單
 
 - [x] 2.1 捲軸（design D4）：注入器依 `GetScrollBarInfo` 的部位送 `WM_VSCROLL`/`WM_HSCROLL`，按住 400 ms 後每 50 ms 重送、放開送 `SB_ENDSCROLL`；滑塊拖曳優先用 UI Automation `ScrollPattern.SetScrollPercent`，失敗退回 `SB_THUMBPOSITION`；驗證：`cargo test -p input injector::` 以假 `Desktop` 測試箭頭單擊送一次 `SB_LINEDOWN`、按住 1 秒的重送次數、軌道送 `SB_PAGEDOWN`、滑塊拖曳到 50% 時送出的位置、UIA 失敗時改用 `SB_THUMBPOSITION`；`cargo test -p input --test win_scroll`：對有 200 行文字、不在前景的多行 `EDIT` 注入點擊向下箭頭與拖曳滑塊後，`EM_GETFIRSTVISIBLELINE` 依序增加 1 與接近一半，前景與游標不變
-- [ ] 2.2 選單讀取與執行（design D5）：`platform` 以 `GetMenu`/`GetSystemMenu`/`WM_INITMENUPOPUP`（`SendMessageTimeoutW` 200 ms）/`GetMenuItemInfoW`/`GetMenuItemRect` 建立選單樹（4 層、300 項、128 字限制，略過無文字項目與 `SC_MOVE`/`SC_SIZE`）；注入器保存快照與 `token`，選取時驗證 token、id、視窗與分類後送 `WM_COMMAND` 或 `WM_SYSCOMMAND`，讀不出項目回報 `menu`；驗證：`cargo test -p input injector::` 以假 `Desktop` 測試舊 token 與不在集合內的 id 不執行並回報 `no-target`、系統選單用 `WM_SYSCOMMAND`、空選單回報 `menu`；`cargo test -p input --test win_menu`：建立帶選單列（「檔案」→「儲存\tCtrl+S」id 100、停用項目、子選單）的測試視窗，點擊「檔案」得到的樹結構正確、選取 id 100 後視窗程序收到 `WM_COMMAND` 100，系統選單不含移動與大小，過程中前景與游標不變
+- [x] 2.2 選單讀取與執行（design D5）：`platform` 以 `GetMenu`/`GetSystemMenu`/`WM_INITMENUPOPUP`（`SendMessageTimeoutW` 200 ms）/`GetMenuItemInfoW`/`GetMenuItemRect` 建立選單樹（4 層、300 項、128 字限制，略過無文字項目與 `SC_MOVE`/`SC_SIZE`）；注入器保存快照與 `token`，選取時驗證 token、id、視窗與分類後送 `WM_COMMAND` 或 `WM_SYSCOMMAND`，讀不出項目回報 `menu`；驗證：`cargo test -p input injector::` 以假 `Desktop` 測試舊 token 與不在集合內的 id 不執行並回報 `no-target`、系統選單用 `WM_SYSCOMMAND`、空選單回報 `menu`；`cargo test -p input --test win_menu`：建立帶選單列（「檔案」→「儲存\tCtrl+S」id 100、停用項目、子選單）的測試視窗，點擊「檔案」得到的樹結構正確、選取 id 100 後視窗程序收到 `WM_COMMAND` 100，系統選單不含移動與大小，過程中前景與游標不變
 
 ## 3. 協定與串接
 
