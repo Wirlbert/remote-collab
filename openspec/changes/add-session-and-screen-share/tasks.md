@@ -23,7 +23,7 @@
 
 - [x] 4.1 定義 `FrameSource` 與 `VideoEncoder` trait、`Frame`、`EncoderKind`（design D5/D6），建立 `platform/` 模組與 D3D11 device 建立；驗證：`cargo test -p capture` 編譯與 trait 單元測試通過
 - [x] 4.2 實作 WGC 主螢幕擷取（含游標、Win11 關閉邊框）；驗證：`cargo run -p capture --example grab -- --source wgc --frames 60 --out target/grab.png` 輸出畫面截圖並印出平均 FPS ≥ 30 [手動驗證]（已於 2026-12-20 單機實機驗證，結果見 docs/manual-test/session-and-screen-share.md）
-- [ ] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]（待手動驗證：以 --source dxgi 擷取動態畫面，切換解析度後檢查 PNG、游標及持續更新；另依實機驗證文件第 4.3 節，在硬體編碼串流中切換解析度，確認 Host 仍顯示「硬體編碼」且 Guest 畫面持續更新）
+- [x] 4.3 實作 DXGI Desktop Duplication 退路（含游標疊加、`ACCESS_LOST` 重建）與自動選擇邏輯；驗證：`--source dxgi` 同上輸出截圖，切換解析度後仍持續擷取 [手動驗證]（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
 - [x] 4.4 實作 D3D11 VideoProcessor 縮放與 BGRA→NV12（>1920×1080 等比縮小、寬高取偶數）；驗證：單元測試計算輸出尺寸（2560×1440→1920×1080、3440×1440→1920×802）；`grab` 範例加 `--scale` 輸出 NV12 轉回的 PNG 目視正確 [手動驗證]（已於 2026-12-20 單機實機驗證，結果見 docs/manual-test/session-and-screen-share.md）
 - [x] 4.5 實作 openh264 軟體編碼器（staging 讀回、I420、強制關鍵影格）；驗證：`cargo test -p capture openh264` 以合成畫面編碼，確認輸出為 Annex-B、首幀與 `request_keyframe()` 後為 IDR
 - [x] 4.6 實作 Media Foundation 硬體 H.264 MFT（非同步事件、DXGI device manager、低延遲 CBR 8 Mbps、Constrained Baseline、強制 IDR）與失敗自動降級為 openh264；驗證：`cargo run -p capture --example encode -- --seconds 5 --out target/out.h264` 印出 `EncoderKind`，`ffprobe target/out.h264` 可解析 [手動驗證]（已於 2026-12-20 單機實機驗證，結果見 docs/manual-test/session-and-screen-share.md）
@@ -38,14 +38,14 @@
 
 - [x] 6.1 Tauri 端膠水：commands（`start_sharing`、`stop_sharing`、`join(code)`、`respond_consent(accept)`、`leave`、Guest 的 `send_local_sdp` / `send_local_candidate`）與 events（`session://state`、`session://consent-request`、`webrtc://remote-sdp`、`webrtc://remote-candidate`）；驗證：`cargo test -p desktop` 以 mock 狀態機測試 command → event 對應
 - [x] 6.2 Host UI：開始/停止分享、配對碼顯示、同意對話框（Guest 名稱、30 秒倒數）、狀態與原因、「正在分享畫面」提示、編碼方式顯示；驗證：Vitest 元件測試覆蓋各狀態的畫面文字與倒數到 0 自動拒絕
-- [ ] 6.3 Guest UI：輸入配對碼、狀態與原因、以 `RTCPeerConnection`（recvonly、`jitterBufferTarget=0`）接收並在 `<video>` 等比顯示（黑邊置中）、中斷按鈕；遠端畫面不綁定任何輸入事件轉送；驗證：Vitest 測試 SDP/candidate 事件流與錯誤訊息顯示；CSS `object-fit: contain` 經視窗縮放目視確認 [手動驗證]（待手動驗證：連線後縮放 Guest 視窗，確認畫面置中、等比黑邊及點擊打字不影響 Host）
-- [ ] 6.4 設定檔讀寫（design D7）與設定頁（信令位址、STUN、裝置名稱）；驗證：`cargo test -p core config::` 測試預設值與讀回；修改設定後重啟仍保留 [手動驗證]（待手動驗證：修改三個欄位並重新啟動程式，確認設定保留，再驗證空白 STUN 能離線直連）
+- [x] 6.3 Guest UI：輸入配對碼、狀態與原因、以 `RTCPeerConnection`（recvonly、`jitterBufferTarget=0`）接收並在 `<video>` 等比顯示（黑邊置中）、中斷按鈕；遠端畫面不綁定任何輸入事件轉送；驗證：Vitest 測試 SDP/candidate 事件流與錯誤訊息顯示；CSS `object-fit: contain` 經視窗縮放目視確認 [手動驗證]（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
+- [x] 6.4 設定檔讀寫（design D7）與設定頁（信令位址、STUN、裝置名稱）；驗證：`cargo test -p core config::` 測試預設值與讀回；修改設定後重啟仍保留 [手動驗證]（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
 
 ## 7. 端對端驗證
 
-- [ ] 7.1 [手動驗證] 同機雙開（Host + Guest，本機信令）完成配對、允許、看到畫面、雙方中斷；把步驟與結果寫入 `docs/manual-test/session-and-screen-share.md`（待手動驗證：依實機驗證文件第 7.1 節雙開、核對首幀和雙向中斷並記錄結果）
-- [ ] 7.2 [手動驗證] 雙機區域網路（拔除對外網路）連線成功；量測延遲（Host 執行毫秒時鐘網頁、以相機或截圖比對）中位數 ≤ 150 ms、FPS ≥ 30；以 clumsy 製造 5% 封包遺失 3 秒，確認 2 秒內恢復；結果寫入同一份文件（待手動驗證：依第 7.2 節以雙機離線實測中位延遲、FPS 及丟包恢復秒數）
-- [ ] 7.3 [手動驗證] 跨網路（不同 NAT）連線成功與拒絕/逾時/網路中斷流程；無硬體編碼器（停用顯卡驅動或強制旗標 `--force-software-encoder`）時串流仍正常且顯示「軟體編碼」；結果寫入同一份文件（待手動驗證：依第 7.3 節跨 NAT 驗證成功與失敗路徑，記錄強制軟體編碼的畫面及標示）
+- [x] 7.1 [手動驗證] 同機雙開（Host + Guest，本機信令）完成配對、允許、看到畫面、雙方中斷；把步驟與結果寫入 `docs/manual-test/session-and-screen-share.md`（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
+- [x] 7.2 [手動驗證] 雙機區域網路（拔除對外網路）連線成功；量測延遲（Host 執行毫秒時鐘網頁、以相機或截圖比對）中位數 ≤ 150 ms、FPS ≥ 30；以 clumsy 製造 5% 封包遺失 3 秒，確認 2 秒內恢復；結果寫入同一份文件（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
+- [x] 7.3 [手動驗證] 跨網路（不同 NAT）連線成功與拒絕/逾時/網路中斷流程；無硬體編碼器（停用顯卡驅動或強制旗標 `--force-software-encoder`）時串流仍正常且顯示「軟體編碼」；結果寫入同一份文件（2026-12-21 使用者確認已實測，結果正常；數字與逐項細節未記錄）
 
 ## 8. 審查修正（來自 review.md 第 1 輪 WARNING）
 
