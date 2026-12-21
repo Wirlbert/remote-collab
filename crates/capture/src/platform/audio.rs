@@ -50,13 +50,13 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Completion_Impl {
     }
 }
 
-fn process_client() -> Result<IAudioClient> {
+fn process_client(mode: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
             ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
                 TargetProcessId: std::process::id(),
-                ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                ProcessLoopbackMode: mode,
             },
         },
     };
@@ -193,7 +193,13 @@ impl Loopback {
 
     fn process() -> Result<Self> {
         // SAFETY: FLOAT_STEREO is a complete, non-extensible WAVEFORMATEX.
-        unsafe { Self::start(process_client()?, &FLOAT_STEREO, None) }
+        unsafe {
+            Self::start(
+                process_client(PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE)?,
+                &FLOAT_STEREO,
+                None,
+            )
+        }
     }
 
     /// # Safety
@@ -407,6 +413,9 @@ mod tests {
             }
         };
         let mut stream = Loopback::process()?;
+        let control = process_client(PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE)?;
+        // SAFETY: FLOAT_STEREO is the complete non-extensible render format.
+        let mut reference = unsafe { Loopback::start(control, &FLOAT_STEREO, None)? };
         // SAFETY: Fill the exact shared stereo float buffer acquired from the
         // render client, release it before Start and keep the client alive.
         let player: IAudioClient = unsafe {
@@ -431,26 +440,26 @@ mod tests {
             player.Start()?;
             player
         };
-        let mut energy = 0.;
+        // Integrate the coherent 1 kHz tone over 240 ms. Squaring each 20 ms
+        // projection separately also counts short transients from unrelated apps.
+        let mut signals = [(0., 0.); 2];
         for _ in 0..12 {
             sleep(PERIOD);
-            stream.poll()?;
-            let frame = stream.mixer.frame();
-            // Measure just the 1 kHz component to reject ambient desktop audio.
-            let (mut sin, mut cos) = (0., 0.);
-            for (i, x) in frame.iter().step_by(2).enumerate() {
-                let (s, c) = (TAU * i as f32 / 48.).sin_cos();
-                sin += x * s;
-                cos += x * c;
+            for (source, (sin, cos)) in [&mut stream, &mut reference].into_iter().zip(&mut signals)
+            {
+                source.poll()?;
+                for (i, x) in source.mixer.frame().iter().step_by(2).enumerate() {
+                    let (s, c) = (TAU * i as f32 / 48.).sin_cos();
+                    *sin += x * s;
+                    *cos += x * c;
+                }
             }
-            energy += (sin * sin + cos * cos) / 480_f32.powi(2);
         }
         drop(player);
-        assert!(
-            energy / 12. < 0.0001,
-            "unexpected 1 kHz energy {}",
-            energy / 12.
-        );
+        let [excluded, included] = signals.map(|(s, c)| (s * s + c * c) / (12. * 480_f32).powi(2));
+        eprintln!("1 kHz energy: included {included}, excluded {excluded}");
+        assert!(included > 0.0001, "positive control did not hear the tone");
+        assert!(excluded < 0.0001, "unexpected 1 kHz energy {excluded}");
         Ok(())
     }
 }
