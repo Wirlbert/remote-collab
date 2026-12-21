@@ -2,7 +2,7 @@
 
 ## 1. 協定
 
-- [ ] 1.1 `crates/input/src/protocol.rs` 依 design D2、D4：新增 `Input::Combo { code, ctrl, alt, shift }`（白名單、`ctrl`/`alt` 皆假時拒絕）、`Input::Windows`、`Input::WindowRaise { token, id }`，`Notice::Windows { token, items }` 與 `Notice::ComboUnverified`；驗證：`cargo test -p input protocol::` 新增測試：`Ctrl+Shift+KeyT` 合法、`ctrl` 與 `alt` 皆假被拒、白名單外的 `code`（例如 `MetaLeft`）被拒、`windows`/`window.raise` 合法與非法樣本、兩種通知的序列化格式
+- [x] 1.1 `crates/input/src/protocol.rs` 依 design D2、D4：新增 `Input::Combo { code, ctrl, alt, shift }`（白名單、`ctrl`/`alt` 皆假時拒絕）、`Input::Windows`、`Input::WindowRaise { token, id }`，`Notice::Windows { token, items }` 與 `Notice::ComboUnverified`；驗證：`cargo test -p input protocol::` 新增測試：`Ctrl+Shift+KeyT` 合法、`ctrl` 與 `alt` 皆假被拒、白名單外的 `code`（例如 `MetaLeft`）被拒、`windows`/`window.raise` 合法與非法樣本、兩種通知的序列化格式
 
 ## 2. Host 端
 

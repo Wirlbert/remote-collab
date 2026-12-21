@@ -82,6 +82,18 @@ pub enum Input {
     Shortcut {
         name: Shortcut,
     },
+    Combo {
+        code: String,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Windows,
+    #[serde(rename = "window.raise")]
+    WindowRaise {
+        token: u32,
+        id: u32,
+    },
     Menu {
         token: u32,
         id: u32,
@@ -104,8 +116,18 @@ pub enum Reason {
 }
 
 #[derive(Debug, Serialize)]
+pub struct WindowItem {
+    pub id: u32,
+    pub title: String,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "t")]
 pub enum Notice {
+    #[serde(rename = "windows")]
+    Windows { token: u32, items: Vec<WindowItem> },
+    #[serde(rename = "combo.unverified")]
+    ComboUnverified,
     #[serde(rename = "menu.open")]
     MenuOpen(crate::injector::MenuOpen),
     #[serde(rename = "resync")]
@@ -128,6 +150,31 @@ pub enum Reject {
     Rate,
 }
 
+pub(crate) fn named_key(code: &str) -> Option<Key> {
+    Key::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(code)).ok()
+}
+
+fn combo_code(code: &str) -> bool {
+    matches!(
+        code.as_bytes(),
+        [b'K', b'e', b'y', b'A'..=b'Z'] | [b'D', b'i', b'g', b'i', b't', b'0'..=b'9']
+    ) || matches!(
+        code,
+        "Space"
+            | "Minus"
+            | "Equal"
+            | "BracketLeft"
+            | "BracketRight"
+            | "Backslash"
+            | "Semicolon"
+            | "Quote"
+            | "Comma"
+            | "Period"
+            | "Slash"
+            | "Backquote"
+    ) || named_key(code).is_some()
+}
+
 pub fn parse(message: &str) -> Result<Input, Reject> {
     let value: serde_json::Value = serde_json::from_str(message).map_err(|_| Reject::Invalid)?;
     // The synchronization marker shares its wire format with the control channel.
@@ -139,12 +186,22 @@ pub fn parse(message: &str) -> Result<Input, Reject> {
         Some("key") => {
             serde_json::from_value::<Key>(value["code"].clone()).map_err(|_| Reject::Code)?;
         }
-        Some("move" | "button" | "wheel" | "shortcut" | "release" | "text" | "resync" | "menu") => {
+        Some("combo") if !value["code"].as_str().is_some_and(combo_code) => {
+            return Err(Reject::Code);
         }
+        Some(
+            "move" | "button" | "wheel" | "shortcut" | "release" | "text" | "resync" | "menu"
+            | "combo" | "windows" | "window.raise",
+        ) => {}
         _ => return Err(Reject::Kind),
     }
     let input: Input = serde_json::from_value(value).map_err(|_| Reject::Invalid)?;
     match &input {
+        Input::Combo {
+            ctrl: false,
+            alt: false,
+            ..
+        } => Err(Reject::Code),
         Input::Move { x, y } | Input::Button { x, y, .. } | Input::Wheel { x, y, .. }
             if !(0.0..=1.0).contains(x) || !(0.0..=1.0).contains(y) =>
         {
@@ -205,6 +262,70 @@ impl Receiver {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn combo_requires_a_known_code_and_ctrl_or_alt() {
+        let mut msg = json!({"v":1,"t":"combo","code":"KeyT","ctrl":true,"alt":false,"shift":true});
+        assert_eq!(
+            parse(&msg.to_string()),
+            Ok(Input::Combo {
+                code: "KeyT".into(),
+                ctrl: true,
+                alt: false,
+                shift: true
+            })
+        );
+        msg["ctrl"] = json!(false);
+        assert_eq!(parse(&msg.to_string()), Err(Reject::Code));
+        msg["alt"] = json!(true);
+        for code in [
+            "Digit9",
+            "F11",
+            "NumpadEnter",
+            "Space",
+            "Backquote",
+            "Slash",
+        ] {
+            msg["code"] = json!(code);
+            assert!(parse(&msg.to_string()).is_ok());
+        }
+        for code in ["MetaLeft", "Keya", "Digit11", "F13", "ShiftRight", ""] {
+            msg["code"] = json!(code);
+            assert_eq!(parse(&msg.to_string()), Err(Reject::Code));
+        }
+    }
+
+    #[test]
+    fn window_requests_and_feedback() {
+        assert_eq!(parse(r#"{"v":1,"t":"windows"}"#), Ok(Input::Windows));
+        assert_eq!(parse(r#"{"v":2,"t":"windows"}"#), Err(Reject::Version));
+        assert_eq!(
+            parse(r#"{"v":1,"t":"window.raise","token":9,"id":0}"#),
+            Ok(Input::WindowRaise { token: 9, id: 0 })
+        );
+        for msg in [
+            json!({"v":1,"t":"window.raise","token":9}),
+            json!({"v":1,"t":"window.raise","token":-1,"id":0}),
+            json!({"v":1,"t":"window.raise","token":9,"id":4294967296_u64}),
+        ] {
+            assert_eq!(parse(&msg.to_string()), Err(Reject::Invalid));
+        }
+        assert_eq!(
+            serde_json::to_value(Notice::Windows {
+                token: 9,
+                items: vec![WindowItem {
+                    id: 0,
+                    title: "記事本".into()
+                }]
+            })
+            .unwrap(),
+            json!({"t":"windows","token":9,"items":[{"id":0,"title":"記事本"}]})
+        );
+        assert_eq!(
+            serde_json::to_value(Notice::ComboUnverified).unwrap(),
+            json!({"t":"combo.unverified"})
+        );
+    }
 
     #[test]
     fn resync_is_a_u32_on_both_channels() {

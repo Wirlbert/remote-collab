@@ -202,6 +202,9 @@ impl<D: Desktop> Injector<D> {
     }
     fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
         match input {
+            Input::Combo { .. } | Input::Windows | Input::WindowRaise { .. } => {
+                Err(Reason::NoTarget)
+            }
             Input::Menu { token, id } => self.select_menu(token, id),
             Input::Release => {
                 self.release();

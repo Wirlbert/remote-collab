@@ -158,7 +158,10 @@ async fn offer(settings: &Config, tx: &UnboundedSender<Event>) -> anyhow::Result
 
 fn notice_failure_event(notice: &InputNotice) -> Option<Event> {
     match notice {
-        InputNotice::Blocked { .. } | InputNotice::MenuOpen(_) => None,
+        InputNotice::Blocked { .. }
+        | InputNotice::MenuOpen(_)
+        | InputNotice::Windows { .. }
+        | InputNotice::ComboUnverified => None,
         InputNotice::Resync { .. } | InputNotice::Control { .. } => Some(Event::IceFailed),
     }
 }
@@ -289,6 +292,7 @@ async fn bridge(
                         InputNotice::Resync{epoch}=>host.resync(epoch).await,
                         InputNotice::Blocked{reason}=>host.input_blocked(reason).await,
                         InputNotice::MenuOpen(menu)=>host.menu_open(menu).await,
+                        InputNotice::Windows{..}|InputNotice::ComboUnverified=>host.input_feedback(notice).await,
                     };
                     if let Err(e) = result {
                         if let Some(event) = failure {
