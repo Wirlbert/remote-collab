@@ -17,6 +17,7 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Debug, PartialEq)]
 enum Action {
     Input(Input),
+    Tick,
     Suspend,
     AwaitResync(u32),
     Revoke,
@@ -92,21 +93,29 @@ impl Worker {
                 },
                 flag,
             );
-            move |event| match event {
-                Action::Input(input) => {
-                    if let Some(reason) = injector.inject(input, Instant::now()) {
-                        let _ = tx.send(Notice::Blocked { reason });
+            move |event| {
+                match event {
+                    Action::Tick => {
+                        if let Some(reason) = injector.tick(Instant::now()) {
+                            let _ = tx.send(Notice::Blocked { reason });
+                        }
                     }
+                    Action::Input(input) => {
+                        if let Some(reason) = injector.inject(input, Instant::now()) {
+                            let _ = tx.send(Notice::Blocked { reason });
+                        }
+                    }
+                    Action::Suspend => injector.suspend(),
+                    Action::AwaitResync(epoch) => injector.await_resync(epoch),
+                    Action::Revoke => injector.revoke(),
                 }
-                Action::Suspend => injector.suspend(),
-                Action::AwaitResync(epoch) => injector.await_resync(epoch),
-                Action::Revoke => injector.revoke(),
+                injector.next_repeat()
             }
         });
         host.on_input(worker.receiver());
         worker
     }
-    fn start<F: FnMut(Action)>(
+    fn start<F: FnMut(Action) -> Option<Instant>>(
         feedback: UnboundedSender<Notice>,
         create: impl FnOnce(Arc<AtomicBool>, UnboundedSender<Notice>) -> F + Send + 'static,
     ) -> Self {
@@ -122,18 +131,39 @@ impl Worker {
         });
         let thread = thread::spawn(move || {
             let mut handle = create(enabled.clone(), feedback);
-            for command in rx {
+            let mut repeat: Option<Instant> = None;
+            loop {
+                // Check the deadline even when other input keeps the FIFO busy.
+                if repeat.is_some_and(|at| Instant::now() >= at) {
+                    repeat =
+                        if enabled.load(Ordering::Acquire) && !suspended.load(Ordering::Acquire) {
+                            handle(Action::Tick)
+                        } else {
+                            None
+                        };
+                }
+                let command = if let Some(at) = repeat {
+                    match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(command) => command,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    }
+                } else if let Ok(command) = rx.recv() {
+                    command
+                } else {
+                    break;
+                };
                 match command {
                     Command::Handle(Action::Input(input)) => {
                         if (enabled.load(Ordering::Acquire) && !suspended.load(Ordering::Acquire))
                             || matches!(input, Input::Resync { .. })
                         {
-                            handle(Action::Input(input))
+                            repeat = handle(Action::Input(input));
                         }
                     }
-                    Command::Handle(action) => handle(action),
+                    Command::Handle(action) => repeat = handle(action),
                     Command::Revoke(ack) => {
-                        handle(Action::Revoke);
+                        repeat = handle(Action::Revoke);
                         let _ = ack.send(());
                     }
                     Command::Stop => break,
@@ -221,7 +251,12 @@ mod tests {
     ) {
         let (tx, rx) = mpsc::channel();
         let (out, feedback) = unbounded_channel();
-        let worker = Worker::start(out, move |_, _| move |event| tx.send(event).unwrap());
+        let worker = Worker::start(out, move |_, _| {
+            move |event| {
+                tx.send(event).unwrap();
+                None
+            }
+        });
         let control = Control::default();
         worker.connect(&control);
         (worker, control, rx, feedback)

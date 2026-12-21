@@ -9,7 +9,10 @@ use std::{
 };
 
 mod frame;
+mod scroll;
 use frame::FramePress;
+use scroll::ScrollPress;
+pub use scroll::{ScrollBar, ScrollCommand};
 pub type Win = usize;
 pub type Point = (i32, i32);
 pub type Posted = Result<(), Reason>;
@@ -83,6 +86,9 @@ pub trait Desktop {
     fn set_window_rect(&mut self, w: Win, rect: Rect, move_only: bool) -> Posted;
     fn is_zoomed(&self, w: Win) -> bool;
     fn caption_height(&self) -> i32;
+    fn scroll_bar(&self, w: Win, vertical: bool) -> Option<ScrollBar>;
+    fn scroll_percent(&self, w: Win, vertical: bool, percent: f64) -> bool;
+    fn post_scroll(&mut self, w: Win, vertical: bool, cmd: ScrollCommand) -> Posted;
     fn window_at(&self, p: Point) -> Option<Win>;
     fn root(&self, w: Win) -> Win;
     fn is_window(&self, w: Win) -> bool;
@@ -114,6 +120,7 @@ pub struct Injector<D> {
     keys: Vec<Key>,
     last_click: Option<(Win, Button, Point, Instant)>,
     last_caption: Option<(Win, Point, Instant)>,
+    scroll: Option<ScrollPress>,
     frame_press: Option<FramePress>,
     position: Option<Point>,
     reports: HashMap<Reason, Instant>,
@@ -132,6 +139,7 @@ impl<D: Desktop> Injector<D> {
             keys: vec![],
             last_click: None,
             last_caption: None,
+            scroll: None,
             frame_press: None,
             position: None,
             reports: HashMap::new(),
@@ -166,7 +174,11 @@ impl<D: Desktop> Injector<D> {
         if self.sync != SyncState::Active || !self.allowed() {
             return None;
         }
-        let reason = self.dispatch(input, now).err()?;
+        let result = self.dispatch(input, now);
+        self.report(result, now)
+    }
+    fn report(&mut self, result: Posted, now: Instant) -> Option<Reason> {
+        let reason = result.err()?;
         if self
             .reports
             .get(&reason)
@@ -236,6 +248,18 @@ impl<D: Desktop> Injector<D> {
         }
         // Wheel messages use screen coordinates even over non-client areas.
         let wheel = matches!(event, Mouse::Wheel(..));
+        if !wheel && let Some(mut scroll) = self.scroll.take() {
+            let up = event == Mouse::Up(Button::Left);
+            let result = if up || event == Mouse::Move {
+                self.update_scroll(&mut scroll, p, now, up)
+            } else {
+                Ok(())
+            };
+            if !up {
+                self.scroll = Some(scroll);
+            }
+            return result;
+        }
         if !wheel && let Some(mut press) = self.frame_press.take() {
             let up = event == Mouse::Up(press.button);
             let result = if up || event == Mouse::Move {
@@ -333,6 +357,7 @@ impl<D: Desktop> Injector<D> {
         }
         self.buttons.clear();
         self.last_click = None;
+        self.end_scroll();
         self.frame_press = None;
         self.last_caption = None;
         self.release_keys();

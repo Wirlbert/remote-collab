@@ -2,6 +2,10 @@ use super::*;
 use Button::Left;
 struct Fake {
     hit: Hit,
+    scrolls: Vec<(bool, ScrollCommand)>,
+    thumb: (i32, i32),
+    uia: bool,
+    percents: std::cell::RefCell<Vec<f64>>,
     hit_tests: std::cell::Cell<usize>,
     blocked: Option<Reason>,
     double: bool,
@@ -37,6 +41,27 @@ impl Desktop for Fake {
     }
     fn caption_height(&self) -> i32 {
         24
+    }
+    fn scroll_bar(&self, _: Win, v: bool) -> Option<ScrollBar> {
+        Some(ScrollBar {
+            rect: Rect {
+                origin: (0, 0),
+                width: if v { 20 } else { 120 },
+                height: if v { 120 } else { 20 },
+            },
+            arrow: 10,
+            thumb: self.thumb,
+            range: (0, 199),
+            page: 20,
+        })
+    }
+    fn scroll_percent(&self, _: Win, _: bool, percent: f64) -> bool {
+        self.percents.borrow_mut().push(percent);
+        self.uia
+    }
+    fn post_scroll(&mut self, _: Win, v: bool, cmd: ScrollCommand) -> Posted {
+        self.scrolls.push((v, cmd));
+        Ok(())
     }
     fn window_at(&self, p: Point) -> Option<Win> {
         Some(if p.0 < 500 { 1 } else { 2 })
@@ -80,6 +105,10 @@ fn fixture() -> Injector<Fake> {
     Injector::new(
         Fake {
             hit: Hit::Client,
+            scrolls: vec![],
+            thumb: (10, 30),
+            uia: true,
+            percents: Default::default(),
             hit_tests: Default::default(),
             blocked: None,
             double: true,
@@ -399,4 +428,62 @@ fn subsequent_suspension_invalidates_a_late_marker_even_when_viewing() {
     i.enabled.store(true, Ordering::Release);
     i.inject(wheel(), now);
     assert_eq!(i.desktop.mouse.len(), 1);
+}
+
+#[test]
+fn arrow_click_hold_leave_and_revoke() {
+    let mut i = fixture();
+    i.desktop.hit = Hit::VScroll;
+    let t = Instant::now();
+    let arrow = |down| frame_button(0.01, 0.115, down);
+    i.inject(arrow(true), t);
+    i.inject(arrow(false), t);
+    assert_eq!(
+        i.desktop.scrolls,
+        [(true, ScrollCommand::LineDown), (true, ScrollCommand::End)]
+    );
+    i.desktop.scrolls.clear();
+    i.inject(arrow(true), t);
+    for ms in 0..=1000 {
+        i.tick(t + Duration::from_millis(ms));
+    }
+    assert_eq!(i.desktop.scrolls, [(true, ScrollCommand::LineDown); 14]);
+    i.inject(
+        Input::Move { x: 0.2, y: 0.115 },
+        t + Duration::from_millis(1010),
+    );
+    assert_eq!(i.next_repeat(), None);
+    i.revoke();
+    assert_eq!(i.desktop.scrolls.last(), Some(&(true, ScrollCommand::End)));
+}
+#[test]
+fn track_stops_repeating_when_thumb_arrives() {
+    let mut i = fixture();
+    i.desktop.hit = Hit::HScroll;
+    let t = Instant::now();
+    i.inject(button(0.08, true), t);
+    i.desktop.thumb = (70, 90);
+    i.tick(t + Duration::from_millis(400));
+    assert_eq!(i.next_repeat(), None);
+    assert_eq!(i.desktop.scrolls, [(false, ScrollCommand::PageDown)]);
+}
+#[test]
+fn thumb_prefers_uia_and_falls_back_to_page_adjusted_position() {
+    for uia in [true, false] {
+        let mut i = fixture();
+        i.desktop.hit = Hit::VScroll;
+        i.desktop.uia = uia;
+        let t = Instant::now();
+        i.inject(frame_button(0., 0.02, true), t);
+        i.inject(Input::Move { x: 0., y: 0.06 }, t);
+        i.inject(Input::Move { x: 0., y: 0.07 }, t);
+        i.inject(frame_button(0., 0.06, false), t);
+        assert_eq!(*i.desktop.percents.borrow(), [50., 50.]);
+        assert_eq!(i.desktop.scrolls.pop(), Some((true, ScrollCommand::End)));
+        if uia {
+            assert!(i.desktop.scrolls.is_empty());
+        } else {
+            assert_eq!(i.desktop.scrolls, [(true, ScrollCommand::Thumb(90)); 2]);
+        }
+    }
 }

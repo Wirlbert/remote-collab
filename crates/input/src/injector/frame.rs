@@ -79,6 +79,9 @@ impl<D: Desktop> Injector<D> {
             reported: false,
         };
         if button == Button::Left && self.allowed() {
+            if matches!(hit, Hit::VScroll | Hit::HScroll) {
+                return self.begin_scroll(window, hit == Hit::VScroll, start, now);
+            }
             if hit == Hit::Caption {
                 if let Some((w, p, at)) = previous
                     && w == root
@@ -98,10 +101,7 @@ impl<D: Desktop> Injector<D> {
             }
         }
         self.frame_press = Some(press);
-        if matches!(
-            hit,
-            Hit::Unsupported | Hit::Menu | Hit::SysMenu | Hit::VScroll | Hit::HScroll
-        ) {
+        if matches!(hit, Hit::Unsupported | Hit::Menu | Hit::SysMenu) {
             return Err(Reason::Nonclient);
         }
         Ok(())

@@ -18,8 +18,10 @@ use windows::Win32::{
 
 mod classify;
 mod keyboard;
+mod scroll;
 pub struct WindowsDesktop {
     targets: classify::Targets,
+    automation: Option<scroll::Automation>,
 }
 
 fn hwnd(w: Win) -> HWND {
@@ -92,6 +94,7 @@ impl WindowsDesktop {
         }
         Self {
             targets: classify::Targets::default(),
+            automation: scroll::Automation::new(),
         }
     }
 }
@@ -151,6 +154,17 @@ impl Desktop for WindowsDesktop {
     fn caption_height(&self) -> i32 {
         // SAFETY: This metric is returned by value.
         unsafe { GetSystemMetrics(SM_CYCAPTION) }
+    }
+    fn scroll_bar(&self, w: Win, vertical: bool) -> Option<ScrollBar> {
+        scroll::bar(w, vertical)
+    }
+    fn scroll_percent(&self, w: Win, vertical: bool, percent: f64) -> bool {
+        self.automation
+            .as_ref()
+            .is_some_and(|a| a.set(w, vertical, percent).is_ok())
+    }
+    fn post_scroll(&mut self, w: Win, vertical: bool, cmd: ScrollCommand) -> Posted {
+        scroll::send(w, vertical, cmd)
     }
     fn window_at(&self, (x, y): Point) -> Option<Win> {
         // SAFETY: The point is passed by value. A null result is not a valid target.
