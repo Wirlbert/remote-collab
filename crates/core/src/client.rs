@@ -2,7 +2,7 @@ use crate::{
     protocol::{ErrorCode, Message, Payload},
     session::{self, Effect, Event, Peer, Signaling, State, Timer},
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use std::collections::{HashMap, VecDeque};
 use tokio::{
     net::TcpStream,
@@ -35,7 +35,7 @@ pub enum Notice {
     Close,
 }
 
-async fn send(socket: &mut Socket, message: &Message) -> bool {
+async fn send(socket: &mut (impl Sink<Wire> + Unpin), message: &Message) -> bool {
     matches!(
         timeout(SEND, socket.send(Wire::text(message.encode()))).await,
         Ok(Ok(()))
@@ -74,10 +74,43 @@ async fn reconnect(url: &str, request: Message) -> Option<Socket> {
 }
 
 fn enqueue(queue: &mut VecDeque<Message>, message: Message) {
+    let is_offer = |msg: &Message| {
+        matches!(
+            msg,
+            Message::Signal {
+                payload: Payload::Offer { .. },
+                ..
+            }
+        )
+    };
+    // The Host has already replaced its local description. An answer to the
+    // previous offer would be applied to the wrong ICE generation.
+    if is_offer(&message)
+        && let Some(index) = queue.iter().position(is_offer)
+    {
+        queue.truncate(index);
+    }
     if queue.len() == CAPACITY {
         queue.pop_front();
     }
     queue.push_back(message);
+}
+
+async fn send_or_queue(
+    socket: Option<&mut (impl Sink<Wire> + Unpin)>,
+    message: Message,
+    queue: &mut VecDeque<Message>,
+    failed: &mut bool,
+) {
+    if !*failed && let Some(ws) = socket {
+        if send(ws, &message).await {
+            return;
+        }
+        *failed = true;
+    }
+    if matches!(message, Message::Signal { .. }) {
+        enqueue(queue, message);
+    }
 }
 
 pub async fn run(
@@ -113,11 +146,8 @@ pub async fn run(
         for effect in effects.drain(..) {
             let notice = match effect {
                 Effect::Send(msg) => {
-                    if let Some(ws) = socket.as_mut() {
-                        failed = !send(ws, &msg).await;
-                    }
-                    if (failed || retry.is_some()) && matches!(msg, Message::Signal { .. }) {
-                        enqueue(&mut queue, msg);
+                    if socket.is_some() || retry.is_some() {
+                        send_or_queue(socket.as_mut(), msg, &mut queue, &mut failed).await;
                     }
                     continue;
                 }
@@ -148,7 +178,7 @@ pub async fn run(
                     continue;
                 }
                 Effect::FlushQueued => {
-                    if let Some(ws) = socket.as_mut() {
+                    if !failed && let Some(ws) = socket.as_mut() {
                         while let Some(msg) = queue.front() {
                             if !send(ws, msg).await {
                                 failed = true;
@@ -273,12 +303,16 @@ mod tests {
     }
     impl TestSession {
         async fn start() -> (Self, Server) {
+            Self::start_as(Event::Join("123456".into(), "B".into())).await
+        }
+        async fn start_as(start: Event) -> (Self, Server) {
+            let host = matches!(start, Event::Share(_));
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let url = format!("ws://{}/ws", listener.local_addr().unwrap());
             let (commands, rx) = unbounded_channel();
             let (out, notices) = unbounded_channel();
             tokio::spawn(async move {
-                run(&url, Event::Join("123456".into(), "B".into()), rx, out).await;
+                run(&url, start, rx, out).await;
             });
             let mut client = Self {
                 listener,
@@ -286,17 +320,63 @@ mod tests {
                 notices,
             };
             let mut ws = client.accept().await;
-            assert!(matches!(receive(&mut ws).await, Message::Join { .. }));
-            reply(&mut ws, Message::Pending).await;
-            reply(
-                &mut ws,
-                Message::Accepted {
-                    session_id: uuid::Uuid::nil(),
-                    host_name: "A".into(),
-                    resume_token: Some("secret".into()),
-                },
-            )
-            .await;
+            let session_id = uuid::Uuid::nil();
+            let resume_token = Some("secret".into());
+            if host {
+                assert!(matches!(receive(&mut ws).await, Message::Register { .. }));
+                reply(
+                    &mut ws,
+                    Message::Registered {
+                        code: "123456".into(),
+                        expires_at: 42,
+                    },
+                )
+                .await;
+                let request_id = uuid::Uuid::new_v4();
+                reply(
+                    &mut ws,
+                    Message::Request {
+                        request_id,
+                        guest_name: "B".into(),
+                    },
+                )
+                .await;
+                while !matches!(
+                    client.notices.recv().await.unwrap(),
+                    Notice::State(State::AwaitingConsent { .. })
+                ) {}
+                client
+                    .commands
+                    .send(Event::Consent(request_id, true))
+                    .unwrap();
+                assert_eq!(
+                    receive(&mut ws).await,
+                    Message::Decision {
+                        request_id,
+                        accept: true
+                    }
+                );
+                reply(
+                    &mut ws,
+                    Message::Started {
+                        session_id,
+                        resume_token,
+                    },
+                )
+                .await;
+            } else {
+                assert!(matches!(receive(&mut ws).await, Message::Join { .. }));
+                reply(&mut ws, Message::Pending).await;
+                reply(
+                    &mut ws,
+                    Message::Accepted {
+                        session_id,
+                        host_name: "A".into(),
+                        resume_token,
+                    },
+                )
+                .await;
+            }
             while !matches!(client.notices.recv().await.unwrap(), Notice::Connect(_)) {}
             tokio::time::pause();
             // Keep real TCP I/O from causing the paused clock to auto-advance.
@@ -309,6 +389,9 @@ mod tests {
             });
             client.commands.send(Event::IceConnected).unwrap();
             client.expect(Signaling::Online).await;
+            if host {
+                assert_eq!(client.notices.recv().await, Some(Notice::StartCapture));
+            }
             (client, ws)
         }
         async fn expect(&mut self, expected: Signaling) {
@@ -389,13 +472,110 @@ mod tests {
             );
         }
     }
+    fn candidate(value: &str) -> Payload {
+        Payload::Candidate {
+            candidate: value.into(),
+            sdp_mid: None,
+            sdp_m_line_index: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_flushes_only_latest_offer_and_its_candidates() {
+        let (mut client, ws) = TestSession::start_as(Event::Share("A".into())).await;
+        drop(ws);
+        client.expect(Signaling::Reconnecting).await;
+        client.commands.send(Event::IceDisconnected).unwrap();
+        client.expect(Signaling::Reconnecting).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::InputSuspend));
+        let mut ws = client.retry(1).await;
+        // The first attempt is still pending when the 3-second restart fires.
+        advance(2).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::RestartIce));
+        for payload in [Payload::Offer { sdp: "old".into() }, candidate("old")] {
+            client.commands.send(Event::Local(payload)).unwrap();
+        }
+        reply(
+            &mut ws,
+            Message::Error {
+                code: ErrorCode::BadRequest,
+                message: String::new(),
+            },
+        )
+        .await;
+        let _ = ws.next().await;
+        let mut ws = client.retry(2).await;
+        advance(8).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::RestartIce));
+        for payload in [Payload::Offer { sdp: "new".into() }, candidate("new")] {
+            client.commands.send(Event::Local(payload)).unwrap();
+        }
+        // Let the session loop consume both signals before the server responds.
+        tokio::task::yield_now().await;
+        let session_id = uuid::Uuid::nil();
+        reply(&mut ws, Message::Resumed { session_id }).await;
+        client.expect(Signaling::Online).await;
+        for payload in [Payload::Offer { sdp: "new".into() }, candidate("new")] {
+            assert_eq!(
+                receive(&mut ws).await,
+                Message::Signal {
+                    session_id,
+                    payload
+                }
+            );
+        }
+        client.commands.send(Event::Leave).unwrap();
+        assert_eq!(receive(&mut ws).await, Message::Leave { session_id });
+    }
+
+    #[tokio::test]
+    async fn first_write_failure_stops_batch_and_queues_remaining_signals() {
+        let mut writes = 0;
+        let mut ws = futures_util::sink::unfold((), |(), _: Wire| {
+            writes += 1;
+            std::future::ready(if writes == 1 { Err(()) } else { Ok(()) })
+        });
+        let mut queue = VecDeque::new();
+        let mut failed = false;
+        let signals = ["one", "two"].map(|name| Message::Signal {
+            session_id: uuid::Uuid::nil(),
+            payload: candidate(name),
+        });
+        for msg in signals.clone().into_iter().chain([Message::Ping]) {
+            send_or_queue(Some(&mut ws), msg, &mut queue, &mut failed).await;
+        }
+        assert!(failed);
+        assert_eq!(writes, 1);
+        assert_eq!(queue, signals);
+    }
+
     #[tokio::test]
     async fn bad_request_does_not_shorten_or_restart_recovery() {
-        let (mut client, mut ws) = TestSession::start().await;
+        let (mut client, mut ws) = TestSession::start_as(Event::Share("A".into())).await;
+        let session_id = uuid::Uuid::nil();
+        client
+            .commands
+            .send(Event::Remote(Message::PeerLeft {
+                session_id,
+                reason: crate::protocol::Departure::Disconnected,
+            }))
+            .unwrap();
         client.commands.send(Event::IceDisconnected).unwrap();
         client.expect(Signaling::Online).await;
         assert_eq!(client.notices.recv().await, Some(Notice::InputSuspend));
         advance(3).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::RestartIce));
+        let payload = Payload::Offer {
+            sdp: "restart".into(),
+        };
+        client.commands.send(Event::Local(payload.clone())).unwrap();
+        assert_eq!(
+            receive(&mut ws).await,
+            Message::Signal {
+                session_id,
+                payload
+            }
+        );
         reply(
             &mut ws,
             Message::Error {
@@ -406,6 +586,7 @@ mod tests {
         .await;
         client.expect(Signaling::Unavailable).await;
         advance(26).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::RestartIce));
         assert!(client.notices.try_recv().is_err());
         advance(1).await;
         assert_eq!(
@@ -474,13 +655,13 @@ mod tests {
                 &mut q,
                 Message::Signal {
                     session_id: uuid::Uuid::nil(),
-                    payload: Payload::Offer { sdp: i.to_string() },
+                    payload: Payload::Answer { sdp: i.to_string() },
                 },
             );
         }
         assert_eq!(q.len(), 256);
         assert!(
-            matches!(q.front(),Some(Message::Signal{payload:Payload::Offer{sdp},..}) if sdp=="1")
+            matches!(q.front(),Some(Message::Signal{payload:Payload::Answer{sdp},..}) if sdp=="1")
         );
     }
     #[tokio::test]

@@ -85,6 +85,7 @@
 - 已連線期間每 20 秒送 `ping`；每收到任何訊息就重設 45 秒的接收期限，期限到就關閉 socket 並當作 `Unreachable`。
 - effect `Reconnect`：背景以 1、2、4、8、8、8… 秒的間隔重連（每次 `connect_async` 逾時 10 秒），連上後送 `session.resume`；收到 `session.resumed` → `Event::Resumed`，收到 `error resume_failed` → `Event::ResumeFailed`。從第一次斷線起算超過 60 秒仍未接回，就送 `Event::ResumeFailed`。重連期間仍持續處理命令與計時器。
 - 重連期間 `Effect::Send(Signal)` 放進佇列（上限 256 則，滿了丟最舊的），`FlushQueued` 時依序送出；`Leave` 等其他訊息在離線時直接丟棄。
+- Host 在重連期間產生新 offer 時，捨棄佇列中前一個 offer 及其後的候選，只傳送與目前本地描述相符的協商。同批訊息一旦傳送失敗，保留失敗的 signal 與後續 signal，停止寫入該 socket，立即進入斷線處理。
 - 重連與保活的時間值集中成常數，測試用 `tokio::time::pause` 驗證。
 
 ### D5 ICE restart（Host 發起）
