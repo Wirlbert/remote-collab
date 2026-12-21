@@ -33,15 +33,14 @@
 7. **unsafe / Win32 FFI** 必須集中在 `crates/*-sys` 或標明的 `platform` 模組，每個 `unsafe` 區塊附 `// SAFETY:` 說明。
 8. 審查結論檔寫在 `openspec/changes/<name>/review.md`，格式：第一行 `VERDICT: PASS` 或 `VERDICT: FAIL`，其後列出問題（檔案:行號 + 原因 + 建議修法）。
 
-## 預計的 repo 結構
+## repo 結構
 
 ```
 apps/desktop/        Tauri 2 桌面程式（Host 與 Guest 同一支程式，切換模式）
 crates/core/         會話、協定、狀態機（平台無關）
 crates/capture/      畫面擷取 + 硬體編碼
-crates/input/        視窗層級輸入注入（Guest 輸入 → Host 虛擬螢幕上的視窗）
-crates/vdisplay/     虛擬螢幕（IDD）控制
+crates/input/        視窗層級輸入注入（Guest 輸入 → Host 主螢幕上的視窗）、游標疊加
 crates/transport/    WebRTC、DataChannel 協定
-services/signaling/  信令伺服器
-drivers/idd/         Indirect Display Driver（獨立建置）
+services/signaling/         信令伺服器（Rust，區域網路自架）
+services/signaling-worker/  公開信令伺服器（Cloudflare Workers）
 ```

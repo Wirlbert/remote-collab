@@ -9,8 +9,9 @@ context: |
   已定案的架構決策（變更若要推翻，須在 design.md 說明理由）：
   - 平台：Host 與 Guest 皆只支援 Windows 10 21H2+ / Windows 11（x64）。不考慮 macOS/Linux。
   - 技術堆疊：Rust（核心）+ Tauri 2（桌面 UI，前端 TypeScript）。Cargo workspace 單一 repo。
-  - 輸入隔離：Host 建立一個虛擬螢幕（Indirect Display Driver, IDD）專屬 Guest 使用；
-    Guest 的輸入以「視窗層級注入」送進該螢幕上的目標視窗（PostMessage/SendMessage 視窗訊息、
+  - 輸入隔離：雙方共用 Host 的主螢幕（2026-12-21 決定不做虛擬螢幕：目標是兩人在同一個畫面上
+    同時使用各自的滑鼠與鍵盤，不需要各自的螢幕）；
+    Guest 的輸入以「視窗層級注入」送進主螢幕上的目標視窗（PostMessage/SendMessage 視窗訊息、
     UI Automation；禁止使用 SendInput 等會影響全域游標/焦點的 API），
     不得移動 Host 的實體游標、不得搶走 Host 前景視窗的鍵盤焦點。
     無法以視窗注入操作的程式（部分 DirectX 遊戲、提權視窗）須明確偵測並提示，不可默默失敗。
@@ -31,7 +32,7 @@ rules:
   tasks:
     - 每個任務控制在單一 agent 一次執行可完成（約 1-2 小時工作量）
     - 每個任務需附可執行的驗證方式（cargo test 名稱、指令或手動步驟）
-    - 需要實機（雙機、虛擬螢幕驅動、硬體編碼）才能驗證的任務，標註「[手動驗證]」
+    - 需要實機（雙機、硬體編碼）才能驗證的任務，標註「[手動驗證]」
 
 operations:
   apply:
