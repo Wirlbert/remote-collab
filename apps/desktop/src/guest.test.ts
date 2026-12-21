@@ -5,12 +5,13 @@ afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function mockPeerConnection() {
   const pc = {
+    iceConnectionState: "new", oniceconnectionstatechange: vi.fn(), created: vi.fn(),
     addTransceiver: vi.fn(), addIceCandidate: vi.fn(), close: vi.fn(),
     setRemoteDescription: vi.fn(), setLocalDescription: vi.fn(),
     createAnswer: vi.fn().mockResolvedValue({ type: "answer", sdp: "local" }),
     onicecandidate: vi.fn(), ontrack: vi.fn(), ondatachannel: vi.fn(),
   }
-  vi.stubGlobal("RTCPeerConnection", class { constructor() { return pc } })
+  vi.stubGlobal("RTCPeerConnection", class { constructor() { pc.created(); return pc } })
   return pc
 }
 
@@ -128,4 +129,80 @@ test("Guest failure messages", () => {
     ui.update({ status: "Ended", reason })
     expect(document.getElementById("viewer-hint")?.textContent).toBe(text)
   }
+})
+
+test("answers a restart offer on the original PeerConnection", async () => {
+  const pc = mockPeerConnection()
+  const send = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, send)
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "first" })
+  ui.update({ status: "Connected" })
+  pc.createAnswer.mockResolvedValue({ type: "answer", sdp: "second answer" })
+  await ui.remote({ kind: "offer", sdp: "second" })
+  expect(pc.created).toHaveBeenCalledOnce()
+  expect(pc.addTransceiver).toHaveBeenCalledOnce()
+  expect(pc.setRemoteDescription).toHaveBeenLastCalledWith({ type: "offer", sdp: "second" })
+  expect(pc.setLocalDescription).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenLastCalledWith("send_local_sdp", { sdp: "second answer" })
+  expect(pc.close).not.toHaveBeenCalled()
+  ui.update({ status: "Ended" })
+})
+
+test.each(["disconnected", "failed"])("blocks all input during %s until ordered resync", async state => {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  ui.update({ status: "Connected" })
+  const input = { label: "input", readyState: "open", send: vi.fn() }
+  const control = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel: input })
+  pc.ondatachannel({ channel: control })
+  const notice = (data: string) => control.onmessage({ data })
+  notice('{"t":"control","enabled":true}')
+  const video = document.querySelector("video")!
+  Object.defineProperties(video, { videoWidth: { value: 800 }, videoHeight: { value: 600 } })
+  video.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600)
+  video.setPointerCapture = vi.fn()
+  const click = () => video.dispatchEvent(new MouseEvent("pointerdown", { clientX: 400, clientY: 300 }))
+  const type = (area: HTMLTextAreaElement) => area.dispatchEvent(new InputEvent("input", { data: "字" }))
+  const oldArea = document.querySelector<HTMLTextAreaElement>("textarea.remote-keyboard")!
+  pc.iceConnectionState = state
+  pc.oniceconnectionstatechange()
+  vi.advanceTimersByTime(4000)
+  expect(document.querySelector(".remote-tip")?.textContent).toBe("重新連線中，暫時無法操作")
+  click()
+  type(oldArea)
+  window.dispatchEvent(new Event("blur"))
+  notice('{"t":"resync","epoch":-1}')
+  notice('{"t":"control","enabled":true}')
+  pc.iceConnectionState = "connected"
+  pc.oniceconnectionstatechange()
+  click()
+  expect(input.send).not.toHaveBeenCalled()
+  notice('{"t":"resync","epoch":9}')
+  expect(document.querySelector(".remote-tip")).toBeNull()
+  click()
+  type(document.querySelector<HTMLTextAreaElement>("textarea.remote-keyboard")!)
+  expect(input.send.mock.calls.map(([s]) => JSON.parse(s))).toEqual([
+    { t: "resync", epoch: 9 },
+    { v: 1, t: "button", x: 0.5, y: 0.5, button: "left", down: true },
+    { v: 1, t: "text", text: "字" },
+  ])
+  pc.iceConnectionState = "disconnected"
+  pc.oniceconnectionstatechange()
+  notice('{"t":"control","enabled":false}')
+  notice('{"t":"resync","epoch":10}')
+  expect(input.send).toHaveBeenCalledTimes(3)
+  pc.iceConnectionState = "completed"
+  pc.oniceconnectionstatechange()
+  click()
+  expect(input.send).toHaveBeenCalledTimes(4)
+  expect(input.send).toHaveBeenLastCalledWith('{"t":"resync","epoch":10}')
+  expect(document.getElementById("status")?.textContent).toContain("僅觀看")
+  ui.update({ status: "Ended" })
 })

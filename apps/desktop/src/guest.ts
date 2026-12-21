@@ -16,7 +16,7 @@ export class Viewer {
   private tip?: HTMLElement
   private tipTimer?: number
   private reportBlocked = blockedReporter(message => this.show(message))
-  private show(message: string) {
+  private show(message: string, persistent = false) {
     this.clearTip()
     const tip = document.createElement("div")
     tip.className = "remote-tip"
@@ -24,7 +24,7 @@ export class Viewer {
     tip.textContent = message
     this.video.after(tip)
     this.tip = tip
-    this.tipTimer = window.setTimeout(() => this.clearTip(), 3000)
+    if (!persistent) this.tipTimer = window.setTimeout(() => this.clearTip(), 3000)
   }
   private clearTip() {
     window.clearTimeout(this.tipTimer)
@@ -34,6 +34,10 @@ export class Viewer {
 
   private input?: RTCDataChannel
   private allowed = false
+  private suspended = false
+  private iceDown = false
+  private pendingEpoch?: number
+  private negotiation = Promise.resolve()
   private capture?: AbortController
 
   constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void) {}
@@ -42,7 +46,14 @@ export class Viewer {
 
   private syncInput() {
     const channel = this.input
-    if (this.allowed && channel?.readyState === "open") {
+    if (this.pendingEpoch !== undefined && !this.iceDown && channel?.readyState === "open") {
+      // The ordered channel must carry the marker before any newly captured input.
+      channel.send(JSON.stringify({ t: "resync", epoch: this.pendingEpoch }))
+      this.pendingEpoch = undefined
+      this.suspended = false
+      this.clearTip()
+    }
+    if (this.allowed && !this.suspended && channel?.readyState === "open") {
       if (this.capture) return
       this.capture = new AbortController()
       const { signal } = this.capture
@@ -55,6 +66,7 @@ export class Viewer {
       this.clearTip()
       this.capture?.abort()
       this.capture = undefined
+      if (this.suspended) this.show("重新連線中，暫時無法操作", true)
     }
     this.video.style.pointerEvents = this.controlling ? "auto" : "none"
     this.status(this.controlling)
@@ -74,7 +86,22 @@ export class Viewer {
       } else await this.pc.addIceCandidate(signal)
       return
     }
-    if (this.pc) throw Error("重複的連線請求")
+    const pc = this.pc ?? this.createPeer()
+    // Tauri delivers successive offers independently, including queued retries.
+    const answer = this.negotiation.then(async () => {
+      if (pc !== this.pc) return
+      await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
+      if (pc !== this.pc) return
+      for (const candidate of this.queued.splice(0)) await pc.addIceCandidate(candidate)
+      const local = await pc.createAnswer()
+      await pc.setLocalDescription(local)
+      if (pc === this.pc) await this.send("send_local_sdp", { sdp: local.sdp })
+    })
+    this.negotiation = answer.catch(() => {})
+    return answer
+  }
+
+  private createPeer() {
     const pc = new RTCPeerConnection({
       iceServers: this.servers.length ? [{ urls: this.servers }] : [],
     })
@@ -83,8 +110,17 @@ export class Viewer {
       if (pc === this.pc) void this.send("report_ice", { status })
     }
     pc.oniceconnectionstatechange = () => {
-      if (["connected", "completed", "disconnected", "failed"].includes(pc.iceConnectionState))
-        report(pc.iceConnectionState)
+      if (pc !== this.pc) return
+      const state = pc.iceConnectionState
+      if (state === "disconnected" || state === "failed") {
+        if (!this.iceDown) this.pendingEpoch = undefined
+        this.iceDown = this.suspended = true
+        this.syncInput()
+      } else if (state === "connected" || state === "completed") {
+        this.iceDown = false
+        this.syncInput()
+      } else return
+      report(state)
     }
     pc.onicecandidate = ({ candidate }) => {
       if (candidate && pc === this.pc)
@@ -123,6 +159,11 @@ export class Viewer {
         let notice
         try { notice = JSON.parse(e.data) } catch { return }
         if (notice?.t === "bye") ended()
+        if (notice?.t === "resync" && Number.isInteger(notice.epoch)
+          && notice.epoch >= 0 && notice.epoch <= 0xffffffff) {
+          this.pendingEpoch = notice.epoch
+          this.syncInput()
+        }
         if (notice?.t === "input.blocked" && this.controlling) this.reportBlocked(notice.reason)
         if (notice?.t === "control" && typeof notice.enabled === "boolean") {
           this.allowed = notice.enabled
@@ -132,17 +173,15 @@ export class Viewer {
       channel.onclose = ended
     }
     pc.addTransceiver("video", { direction: "recvonly" })
-    await pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
-    if (pc !== this.pc) return
-    for (const candidate of this.queued.splice(0)) await pc.addIceCandidate(candidate)
-    const answer = await pc.createAnswer()
-    await pc.setLocalDescription(answer)
-    if (pc === this.pc) await this.send("send_local_sdp", { sdp: answer.sdp })
+    return pc
   }
 
   close() {
     const pc = this.pc
     this.pc = undefined
+    this.negotiation = Promise.resolve()
+    this.pendingEpoch = undefined
+    this.iceDown = this.suspended = false
     this.allowed = false
     this.input = undefined
     this.syncInput()
