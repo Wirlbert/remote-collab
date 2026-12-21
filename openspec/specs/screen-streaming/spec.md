@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: Host 擷取主螢幕
-會話進入「已連線」後，Host SHALL 擷取主螢幕的完整畫面（含滑鼠游標）並持續傳送；會話結束時 MUST 停止擷取。擷取期間 Host UI MUST 顯示「正在分享畫面」的明顯提示。
+會話進入「已連線」後，Host SHALL 擷取主螢幕的完整畫面並持續傳送；擷取的影像 MUST NOT 包含滑鼠游標，Host 游標改由 `cursor-presence` 另外送出並在 Guest 端呈現。會話結束時 MUST 停止擷取。擷取期間 Host UI MUST 顯示「正在分享畫面」的明顯提示。
 
 #### Scenario: 連線後開始分享
 - **WHEN** 會話進入「已連線」
@@ -16,6 +16,10 @@
 #### Scenario: 會話結束停止擷取
 - **WHEN** 會話因任何原因結束
 - **THEN** Host 停止擷取，「正在分享畫面」提示消失
+
+#### Scenario: 影像不含游標
+- **WHEN** Host 把滑鼠停在主螢幕中央不動
+- **THEN** Guest 收到的影像在該處沒有游標圖示（Guest 看到的是另外畫出的藍色箭頭）
 
 ### Requirement: 畫面品質與延遲
 串流 SHALL 以至少 30 FPS、解析度上限 1920×1080（超過時等比縮小）傳送。在區域網路下，端對端延遲（Host 畫面變化到 Guest 顯示）MUST 在 150 ms 以內（中位數）。
@@ -36,7 +40,7 @@ Host SHALL 優先使用硬體 H.264 編碼；硬體編碼器不可用或初始�
 - **THEN** 串流仍正常開始，Host 連線資訊顯示「軟體編碼」
 
 ### Requirement: Guest 顯示遠端畫面
-Guest SHALL 在視窗中即時顯示遠端畫面並保持原始長寬比（多餘區域留黑邊），視窗縮放時畫面隨之縮放。Guest 端只有在 Host 開啟「允許對方操作」時才能送出滑鼠或鍵盤輸入；未獲允許時 MUST NOT 傳送任何輸入給 Host。
+Guest SHALL 在視窗中即時顯示遠端畫面並保持原始長寬比（多餘區域留黑邊），視窗縮放時畫面隨之縮放。Guest 端只有在 Host 開啟「允許對方操作」時才能送出滑鼠或鍵盤輸入；未獲允許時 MUST NOT 傳送滑鼠按鍵、滾輪、移動或鍵盤等會被注入的輸入給 Host。觀看模式仍可傳送 `cursor-presence` 定義的游標位置或隱藏訊息（`presence`），Host MUST NOT 將 `presence` 注入任何視窗。
 
 #### Scenario: 視窗縮放
 - **WHEN** Guest 調整視窗大小為與遠端畫面不同的長寬比
