@@ -16,6 +16,7 @@ pub struct Config {
     pub signaling_url: String,
     pub stun_servers: Vec<String>,
     pub device_name: String,
+    pub show_peer_cursor: bool,
 }
 
 impl Default for Config {
@@ -23,6 +24,7 @@ impl Default for Config {
         Self {
             signaling_url: PUBLIC_SIGNALING_URL.into(),
             stun_servers: vec!["stun:stun.l.google.com:19302".into()],
+            show_peer_cursor: true,
             device_name: env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
         }
     }
@@ -84,6 +86,13 @@ impl Config {
 }
 
 #[test]
+fn legacy_config_shows_peer_cursor_by_default() {
+    let config: Config = toml::from_str(r#"device_name = "舊裝置""#).unwrap();
+    assert!(config.show_peer_cursor);
+    assert!(Config::default().show_peer_cursor);
+}
+
+#[test]
 fn missing_file_uses_public_signaling() -> Result<()> {
     let file = env::temp_dir()
         .join(uuid::Uuid::new_v4().to_string())
@@ -98,6 +107,7 @@ fn legacy_default_migrates_only_in_memory() -> Result<()> {
     let file = env::temp_dir().join(format!("{}.toml", uuid::Uuid::new_v4()));
     let mut config = Config {
         device_name: "測試電腦".into(),
+        show_peer_cursor: true,
         signaling_url: LEGACY_DEFAULT_URL.into(),
         stun_servers: vec!["stun:custom.example".into()],
     };
@@ -134,6 +144,7 @@ fn defaults_and_round_trip() -> Result<()> {
     assert!(!original.device_name.is_empty());
     original.save(&file)?;
     let mut offline = Config {
+        show_peer_cursor: false,
         device_name: "測試電腦".into(),
         stun_servers: vec![],
         signaling_url: "ws://192.168.1.20:8787/ws".into(),

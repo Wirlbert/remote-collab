@@ -1,7 +1,7 @@
 use input::{
     injector::{Injector, Policy},
-    platform::WindowsDesktop,
-    protocol::{Input, Notice, Receiver},
+    platform::{WindowsDesktop, spawn_peer_cursor},
+    protocol::{Cursor, Input, Notice, Receiver},
 };
 use std::{
     sync::{
@@ -33,6 +33,28 @@ enum Command {
 struct Ingress {
     receiver: Receiver,
     expected: Option<u32>,
+    overlay: Option<mpsc::Sender<Cursor>>,
+    show_peer_cursor: bool,
+}
+
+impl Ingress {
+    fn display(&self, cursor: Cursor) {
+        if let Some(tx) = &self.overlay {
+            let _ = tx.send(cursor);
+        }
+    }
+
+    fn set_visible(&mut self, enabled: bool) {
+        self.show_peer_cursor = enabled;
+        if !enabled {
+            self.display(Cursor::HIDDEN);
+        }
+    }
+
+    fn close_overlay(&mut self) {
+        self.display(Cursor::HIDDEN);
+        self.overlay.take();
+    }
 }
 
 struct Connection {
@@ -71,8 +93,26 @@ impl Control {
             .ok_or("Host 尚未連線")?
             .set(enabled)
     }
+    pub fn show_peer_cursor(&self) -> Option<bool> {
+        let slot = self.0.lock().unwrap();
+        Some(slot.as_ref()?.ingress.lock().unwrap().show_peer_cursor)
+    }
+
+    pub fn set_peer_cursor(
+        &self,
+        enabled: bool,
+        save: impl FnOnce() -> super::CommandResult,
+    ) -> super::CommandResult {
+        let slot = self.0.lock().unwrap();
+        let connection = slot.as_ref().ok_or("Host 尚未連線")?;
+        save()?;
+        connection.ingress.lock().unwrap().set_visible(enabled);
+        Ok(())
+    }
+
     pub fn disconnect(&self) {
         if let Some(connection) = self.0.lock().unwrap().take() {
+            connection.ingress.lock().unwrap().close_overlay();
             let _ = connection.set(false);
         }
     }
@@ -81,6 +121,7 @@ impl Control {
 pub struct Worker {
     connection: Arc<Connection>,
     thread: Option<thread::JoinHandle<()>>,
+    overlay: Option<thread::JoinHandle<()>>,
     epoch: u32,
 }
 fn forward_feedback(tx: &UnboundedSender<Notice>, notice: Option<Notice>) {
@@ -89,8 +130,13 @@ fn forward_feedback(tx: &UnboundedSender<Notice>, notice: Option<Notice>) {
     }
 }
 impl Worker {
-    pub fn attach(host: &transport::Host, feedback: UnboundedSender<Notice>) -> Self {
-        let worker = Self::start(feedback, |flag, tx| {
+    pub fn attach(
+        host: &transport::Host,
+        feedback: UnboundedSender<Notice>,
+        guest_name: String,
+        show_peer_cursor: bool,
+    ) -> Self {
+        let mut worker = Self::start(feedback, |flag, tx| {
             let mut injector = Injector::new(
                 WindowsDesktop::on_injection_thread(),
                 Policy {
@@ -119,6 +165,13 @@ impl Worker {
                 injector.next_repeat()
             }
         });
+        let (tx, rx) = mpsc::channel();
+        worker.overlay = Some(spawn_peer_cursor(guest_name, rx));
+        {
+            let mut ingress = worker.connection.ingress.lock().unwrap();
+            ingress.overlay = Some(tx);
+            ingress.show_peer_cursor = show_peer_cursor;
+        }
         host.on_input(worker.receiver());
         worker
     }
@@ -181,6 +234,7 @@ impl Worker {
         Self {
             connection,
             thread: Some(thread),
+            overlay: None,
             epoch: 0,
         }
     }
@@ -203,18 +257,36 @@ impl Worker {
                         .send(Command::Handle(Action::Input(Input::Resync { epoch })));
                     connection.suspended.store(false, Ordering::Release);
                 }
-            } else if connection.enabled.load(Ordering::Acquire)
-                && let Some(input) = ingress.receiver.accept(&text, Instant::now())
-                && !matches!(input, Input::Resync { .. })
-            {
-                let _ = connection.tx.send(Command::Handle(Action::Input(input)));
+            } else if let Some(input) = ingress.receiver.accept(&text, Instant::now()) {
+                // Serialize visibility changes with arrival so a stale move cannot
+                // overtake suspend or the user's switch. Presence never enters the FIFO.
+                if ingress.show_peer_cursor {
+                    match &input {
+                        Input::Presence(cursor) => ingress.display(*cursor),
+                        Input::Move { x, y }
+                        | Input::Button { x, y, .. }
+                        | Input::Wheel { x, y, .. } => {
+                            ingress.display(Cursor::Position { x: *x, y: *y })
+                        }
+                        _ => {}
+                    }
+                }
+                if connection.enabled.load(Ordering::Acquire)
+                    && !matches!(input, Input::Resync { .. } | Input::Presence(_))
+                {
+                    let _ = connection.tx.send(Command::Handle(Action::Input(input)));
+                }
             }
         }
+    }
+    pub fn suspended(&self) -> bool {
+        self.connection.suspended.load(Ordering::Acquire)
     }
     pub fn suspend(&self) {
         let mut ingress = self.connection.ingress.lock().unwrap();
         self.connection.suspended.store(true, Ordering::Release);
         ingress.expected = None;
+        ingress.display(Cursor::HIDDEN);
         let _ = self.connection.tx.send(Command::Handle(Action::Suspend));
     }
     pub fn resume(&mut self) {
@@ -239,6 +311,12 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.connection.enabled.store(false, Ordering::Release);
+        self.connection.ingress.lock().unwrap().close_overlay();
+        if let Some(handle) = self.overlay.take()
+            && handle.join().is_err()
+        {
+            eprintln!("Overlay thread terminated unexpectedly");
+        }
         let _ = self.connection.tx.send(Command::Stop);
         if self.thread.take().unwrap().join().is_err() {
             eprintln!("Input thread terminated unexpectedly")
@@ -302,6 +380,62 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Notice::ComboUnverified)));
         assert!(rx.try_recv().is_err());
     }
+    #[test]
+    fn viewing_presence_never_enters_injector_and_visibility_is_independent() {
+        let (worker, control, actions, _feedback) = fixture();
+        let (tx, rx) = mpsc::channel();
+        worker.connection.ingress.lock().unwrap().overlay = Some(tx);
+        control.set_peer_cursor(true, || Ok(())).unwrap();
+        let receive = worker.receiver();
+        let point = Cursor::Position { x: 0.25, y: 0.5 };
+        let presence = r#"{"v":1,"t":"presence","x":0.25,"y":0.5}"#;
+        let movement = r#"{"v":1,"t":"move","x":0.25,"y":0.5}"#;
+        for msg in [
+            presence,
+            movement,
+            r#"{"v":1,"t":"button","x":0.25,"y":0.5,"button":"left","down":true}"#,
+            r#"{"v":1,"t":"wheel","x":0.25,"y":0.5,"dx":0,"dy":1}"#,
+        ] {
+            receive(msg.into());
+            assert_eq!(rx.try_recv(), Ok(point));
+        }
+        receive(r#"{"v":1,"t":"presence","hidden":true}"#.into());
+        assert_eq!(rx.try_recv(), Ok(Cursor::HIDDEN));
+        control.set(false).unwrap();
+        assert_eq!(actions.recv().unwrap(), Action::Revoke);
+        control.set(true).unwrap();
+        receive(presence.into());
+        assert_eq!(rx.try_recv(), Ok(point));
+        assert!(
+            control
+                .set_peer_cursor(false, || Err("disk".into()))
+                .is_err()
+        );
+        assert_eq!(control.show_peer_cursor(), Some(true));
+        control.set_peer_cursor(false, || Ok(())).unwrap();
+        assert_eq!(rx.try_recv(), Ok(Cursor::HIDDEN));
+        receive(movement.into());
+        assert!(matches!(
+            actions.recv().unwrap(),
+            Action::Input(Input::Move { .. })
+        ));
+        assert!(rx.try_recv().is_err());
+        control.set_peer_cursor(true, || Ok(())).unwrap();
+        receive(presence.into());
+        assert_eq!(rx.try_recv(), Ok(point));
+        worker.suspend();
+        assert_eq!(rx.try_recv(), Ok(Cursor::HIDDEN));
+        receive(presence.into());
+        assert!(rx.try_recv().is_err());
+        control.disconnect();
+        assert_eq!(rx.try_recv(), Ok(Cursor::HIDDEN));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+        drop(worker);
+    }
+
     #[test]
     fn new_connection_defaults_off() {
         let (worker, control, rx, _feedback) = fixture();

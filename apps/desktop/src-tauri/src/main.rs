@@ -10,7 +10,7 @@ use collab_core::{
     session::{Event, State},
 };
 use control::{Control, Worker};
-use input::protocol::Notice as InputNotice;
+use input::{platform::HostCursor, protocol::Notice as InputNotice};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -98,6 +98,17 @@ fn set_control(session: tauri::State<'_, Session>, enabled: bool) -> CommandResu
         .1
         .set(enabled)
 }
+#[tauri::command]
+fn set_peer_cursor(session: tauri::State<'_, Session>, enabled: bool) -> CommandResult {
+    let slot = session.0.lock().unwrap();
+    let (_, control) = slot.as_ref().ok_or("尚未開啟會話")?;
+    control.set_peer_cursor(enabled, || {
+        let mut settings = config()?;
+        settings.show_peer_cursor = enabled;
+        save_config(settings)
+    })
+}
+
 #[tauri::command]
 fn start_sharing(app: AppHandle) -> CommandResult {
     begin(app, None)
@@ -209,12 +220,20 @@ async fn bridge(
     let mut pipeline = None;
     let (feedback, mut input_notices) = unbounded_channel();
     let mut worker: Option<Worker> = None;
+    let mut cursor = HostCursor::default();
+    let mut sampling = tokio::time::interval(HostCursor::INTERVAL);
+    sampling.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut blocked_errors = BlockedErrorLog::default();
     let mut shortcut = None;
     let mut current = State::Idle;
     let mut encoder = None;
     let publish = |state: &State, kind: Option<EncoderKind>| {
         let mut ui = json!(state);
+        ui["show_peer_cursor"] = json!(
+            control
+                .show_peer_cursor()
+                .unwrap_or(settings.show_peer_cursor)
+        );
         ui["signaling_url"] = json!(settings.signaling_url);
         ui["stun_servers"] = json!(settings.stun_servers);
         ui["encoder"] = json!(kind.map(|k| match k {
@@ -253,7 +272,7 @@ async fn bridge(
                 Some(Notice::Connect(peer)) if peer.host=>{
                     match offer(&settings,&tx).await{
                         Ok(pc)=>{
-                            worker=Some(Worker::attach(&pc,feedback.clone()));
+                            worker=Some(Worker::attach(&pc,feedback.clone(),peer.name,settings.show_peer_cursor));
                             host=Some(pc);
                         },
                         Err(e)=>{eprintln!("Offer failed: {e:#}");let _=tx.send(Event::IceFailed);}
@@ -280,6 +299,7 @@ async fn bridge(
                     if let Some(host)=host.as_mut(){restart_ice(host,&tx).await;}
                 }
                 Some(Notice::InputSuspend)=>{
+                    cursor = HostCursor::default();
                     if let Some(worker)=&worker {worker.suspend();}
                 }
                 Some(Notice::InputResume)=>{
@@ -310,6 +330,16 @@ async fn bridge(
                                 eprintln!("Input notification failed: {error}");
                             }
                         }
+                    }
+                }
+            }
+            _=sampling.tick(), if pipeline.is_some()=>{
+                if let (Some(worker),Some(host))=(&worker,&host)
+                    && let Some(notice)=cursor.poll(worker.suspended())
+                    && let Err(err)=host.input_feedback(notice).await {
+                    let error = format!("{err:#}");
+                    if blocked_errors.should_log(&error, Instant::now()) {
+                        eprintln!("Cursor notification failed: {error}");
                     }
                 }
             }
@@ -349,6 +379,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_fullscreen,
             set_control,
+            set_peer_cursor,
             start_sharing,
             stop_sharing,
             join,
