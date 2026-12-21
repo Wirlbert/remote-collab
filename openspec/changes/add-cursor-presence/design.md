@@ -36,7 +36,7 @@
 ```
 
 - `x`、`y` 為 0–1（同 `move`）；`hidden: true` 時不帶座標。其他組合以 `Reject::Invalid` 丟棄。
-- Guest 端：input 通道開啟且未在中斷恢復中時，不論是否取得控制，都追蹤 `<video>` 上的 `pointermove`。用 `position()` 換算，`requestAnimationFrame` 合併、位置變化少於 1/4000 時不送；游標移到黑邊、`pointerleave`、Guest 視窗失去焦點或隱藏時送一次 `hidden`。為此 `video.style.pointerEvents` 改為「input 通道開啟就是 `auto`」；未取得控制時只追蹤位置，不呼叫 `preventDefault`、不送其他輸入。
+- Guest 端：input 通道開啟且未在中斷恢復中時，不論是否取得控制，都追蹤 `<video>` 上的 `pointermove`。用 `position()` 換算，`requestAnimationFrame` 合併、位置變化少於 1/4000 時不送；已授權且按住按鍵拖曳進入黑邊時，沿用 `guest-input` 的拖曳行為，以貼邊座標繼續送 `move`，在黑邊放開時先送 `button` 再送 `hidden`。未拖曳時移到黑邊、`pointerleave`、Guest 視窗失去焦點或隱藏時送一次 `hidden`。為此 `video.style.pointerEvents` 改為「input 通道開啟就是 `auto`」；未取得控制時只追蹤位置，不呼叫 `preventDefault`、不送其他輸入。
 - 取得控制時，`move`／`button` 也會更新 Host 的 Guest 游標位置（Host 端以最後收到的座標為準），所以 Guest 端在送 `move` 的同一幀不另送 `presence`。
 - Host 端：接收端解析出 `presence` 後**不交給注入器**，直接送到疊加執行緒（D3）；`move`、`button`、`wheel` 的座標也複製一份給疊加執行緒。未授權時注入器照舊丟棄輸入，疊加照常顯示。
 

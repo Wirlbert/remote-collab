@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Host 螢幕顯示 Guest 游標
-連線期間，Guest 的游標在遠端畫面的影像範圍內移動時，Host SHALL 在 Host 主螢幕上對應位置顯示 Guest 游標：橘色箭頭，旁邊附 Guest 連線時填寫的名稱標籤（超過 24 個字元時截斷並加「…」）。位置 MUST 依 Host 主螢幕實際解析度換算，誤差不超過 2 個實體像素；Guest 移動後 Host 端更新的延遲在區域網路下 MUST 不超過 100 ms（中位數）。不論 Host 是否已授權操作，Guest 游標都 MUST 顯示；未授權時 MUST NOT 對任何視窗注入輸入。Guest 游標移出影像範圍、離開 Guest 視窗、或超過 5 秒沒有更新時，Host 端 MUST 隱藏它。
+連線期間，Guest 的游標在遠端畫面的影像範圍內移動時，Host SHALL 在 Host 主螢幕上對應位置顯示 Guest 游標：橘色箭頭，旁邊附 Guest 連線時填寫的名稱標籤（超過 24 個字元時截斷並加「…」）。位置 MUST 依 Host 主螢幕實際解析度換算，誤差不超過 2 個實體像素；Guest 移動後 Host 端更新的延遲在區域網路下 MUST 不超過 100 ms（中位數）。不論 Host 是否已授權操作，Guest 游標都 MUST 顯示；未授權時 MUST NOT 對任何視窗注入輸入。已授權的拖曳進入黑邊時，Guest MUST 以最接近的影像邊緣座標持續送出移動，若在黑邊放開則於放開後通知 Host 隱藏游標。未拖曳時移出影像範圍、離開 Guest 視窗、或超過 5 秒沒有更新時，Host 端 MUST 隱藏它。
 
 #### Scenario: 指示筆
 - **WHEN** Host 尚未開啟「允許對方操作」，Guest 把游標移到遠端畫面上某個按鈕上
@@ -14,7 +14,7 @@
 - **THEN** Host 看到橘色箭頭隨選取範圍移動，Host 自己的游標沒有移動
 
 #### Scenario: 移出畫面
-- **WHEN** Guest 把游標移到 Guest 視窗的黑邊或視窗外
+- **WHEN** Guest 未拖曳時把游標移到 Guest 視窗的黑邊或視窗外
 - **THEN** Host 螢幕上的 Guest 游標消失，移回影像範圍後重新出現
 
 ### Requirement: Guest 游標不干擾 Host

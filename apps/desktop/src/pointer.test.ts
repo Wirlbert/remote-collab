@@ -57,6 +57,22 @@ test.each([[0, 100], [1, 3], [2, 1]])("wheel mode %s", (deltaMode, distance) => 
   controller.abort()
 })
 
+test("captured drag follows the image edge in the letterbox and hides only after release", () => {
+  vi.useFakeTimers()
+  const video = surface(), send = vi.fn(), controller = new AbortController()
+  capturePointer(video, send, controller.signal)
+  video.dispatchEvent(point("pointerdown"))
+  video.dispatchEvent(point("pointermove", 410, 60))
+  video.dispatchEvent(point("pointermove", 210, 40))
+  vi.advanceTimersByTime(20)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenLastCalledWith({ t: "move", x: 0.25, y: 0 })
+  video.dispatchEvent(point("pointerup", 210, 40))
+  expect(send).toHaveBeenNthCalledWith(3, { t: "button", x: 0.25, y: 0, button: "left", down: false })
+  expect(send).toHaveBeenNthCalledWith(4, { t: "presence", hidden: true })
+  controller.abort()
+})
+
 test("captured frame drag released in the letterbox ends at the image edge", () => {
   const video = surface(), send = vi.fn(), controller = new AbortController()
   capturePointer(video, send, controller.signal)

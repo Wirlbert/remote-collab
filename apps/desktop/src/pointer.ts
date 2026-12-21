@@ -13,7 +13,7 @@ export function position(video: HTMLVideoElement, event: MouseEvent, captured = 
   if (!rect) return
   const x = (event.clientX - rect.left) / rect.width
   const y = (event.clientY - rect.top) / rect.height
-  // Finish a captured drag at the nearest image edge, even over the letterbox.
+  // Clamp a captured drag to the nearest image edge, even over the letterbox.
   if (captured) return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
   if (x >= 0 && x <= 1 && y >= 0 && y <= 1) return { x, y }
 }
@@ -75,7 +75,7 @@ export function capturePointer(video: HTMLVideoElement, send: SendInput, signal:
   video.addEventListener("pointerdown", button, { signal })
   video.addEventListener("pointerup", button, { signal })
   video.addEventListener("pointermove", event => {
-    const point = position(video, event)
+    const point = position(video, event, pressed.size > 0 && controlling())
     if (!point || document.hidden) return hide()
     pending = point
     frame ??= requestAnimationFrame(flush)
