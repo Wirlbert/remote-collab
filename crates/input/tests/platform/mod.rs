@@ -16,6 +16,11 @@ use windows::{
 pub type Message = (u32, usize, i32, i32);
 thread_local! {static SEEN:RefCell<Vec<Message>>=const{RefCell::new(Vec::new())};}
 unsafe extern "system" fn procedure(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // A background desktop may hide activation from GetForegroundWindow.
+    // Observe the target's own notifications without changing default handling.
+    if msg == WM_ACTIVATE && wp.0 as u16 != WA_INACTIVE as u16 {
+        SEEN.with_borrow_mut(|v| v.push((msg, wp.0, 0, 0)));
+    }
     if msg == WM_GETMINMAXINFO {
         // SAFETY: Windows supplies a writable MINMAXINFO for the duration of this message.
         unsafe {

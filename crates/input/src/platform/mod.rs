@@ -6,11 +6,15 @@ use std::time::Duration;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ScreenToClient,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+        MonitorFromPoint, MonitorFromWindow, ScreenToClient,
     },
     System::SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON},
     UI::{
-        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        HiDpi::{
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, GetSystemMetricsForDpi,
+            SetThreadDpiAwarenessContext,
+        },
         Input::KeyboardAndMouse::GetDoubleClickTime,
         WindowsAndMessaging::*,
     },
@@ -83,6 +87,70 @@ fn post(w: Win, msg: u32, wp: usize, lp: isize) -> Posted {
             Reason::NoTarget
         }
     })
+}
+
+// SC_MAXIMIZE activates the target. Preserve Windows' normal placement before
+// setting WS_MAXIMIZE so a native restore can recover the original rectangle.
+fn maximize_without_activation(window: HWND) -> Posted {
+    let mut monitor = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let mut placement = WINDOWPLACEMENT {
+        length: size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Both output buffers are initialized and live through the synchronous queries.
+    unsafe {
+        GetWindowPlacement(window, &mut placement).map_err(|_| Reason::NoTarget)?;
+        if placement.showCmd == SW_SHOWMAXIMIZED.0 as u32 {
+            return Ok(());
+        }
+        let screen = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(screen, &mut monitor).as_bool() {
+            return Err(Reason::Nonclient);
+        }
+    }
+    let r = monitor.rcWork;
+    // SAFETY: Only scalar style bits, metrics and coordinates are passed. NOZORDER
+    // ignores the insert-after handle and NOACTIVATE keeps the host's focus.
+    unsafe {
+        let style = WINDOW_STYLE(GetWindowLongW(window, GWL_STYLE) as u32);
+        if !style.contains(WS_MAXIMIZEBOX) || style.0 & (WS_MINIMIZE | WS_CHILD).0 != 0 {
+            return Err(Reason::Nonclient);
+        }
+        // A maximized resizable frame extends beyond the work area on each side.
+        let (dx, dy) = if style.contains(WS_THICKFRAME) {
+            let dpi = GetDpiForWindow(window);
+            let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            (
+                GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad,
+                GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad,
+            )
+        } else {
+            (0, 0)
+        };
+        if SetWindowLongW(window, GWL_STYLE, (style | WS_MAXIMIZE).0 as i32) == 0 {
+            return Err(Reason::Nonclient);
+        }
+        if SetWindowPos(
+            window,
+            None,
+            r.left - dx,
+            r.top - dy,
+            r.right - r.left + 2 * dx,
+            r.bottom - r.top + 2 * dy,
+            SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )
+        .is_err()
+            || !IsZoomed(window).as_bool()
+        {
+            let current = GetWindowLongW(window, GWL_STYLE);
+            SetWindowLongW(window, GWL_STYLE, current & !(WS_MAXIMIZE.0 as i32));
+            return Err(Reason::Nonclient);
+        }
+    }
+    Ok(())
 }
 impl WindowsDesktop {
     pub fn on_injection_thread() -> Self {
@@ -172,7 +240,11 @@ impl Desktop for WindowsDesktop {
     }
     fn menu_command(&mut self, w: Win, system: bool, id: u32) -> Posted {
         if system {
-            post(w, WM_SYSCOMMAND, id as usize, 0)
+            match id & 0xfff0 {
+                SC_MAXIMIZE => self.system_command(w, SystemCommand::Maximize),
+                SC_RESTORE => self.system_command(w, SystemCommand::Restore),
+                _ => post(w, WM_SYSCOMMAND, id as usize, 0),
+            }
         } else {
             post(w, WM_COMMAND, id as u16 as usize, 0)
         }
@@ -269,8 +341,21 @@ impl Desktop for WindowsDesktop {
         let command = match command {
             SystemCommand::Close => SC_CLOSE,
             SystemCommand::Minimize => SC_MINIMIZE,
-            SystemCommand::Maximize => SC_MAXIMIZE,
-            SystemCommand::Restore => SC_RESTORE,
+            SystemCommand::Maximize => return maximize_without_activation(hwnd(w)),
+            SystemCommand::Restore => {
+                if !self.is_window(w) {
+                    return Err(Reason::NoTarget);
+                }
+                // SAFETY: The handle is validated by Windows. ShowWindow returns previous visibility.
+                unsafe {
+                    let _ = ShowWindow(hwnd(w), SW_SHOWNOACTIVATE);
+                }
+                return if self.is_zoomed(w) {
+                    Err(Reason::Nonclient)
+                } else {
+                    Ok(())
+                };
+            }
         };
         post(w, WM_SYSCOMMAND, command as usize, 0)
     }

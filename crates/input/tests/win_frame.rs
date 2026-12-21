@@ -15,7 +15,7 @@ fn drag_resize_zoom_without_activation() {
 }
 
 fn check(mut f: Fixture) {
-    let desktop = WindowsDesktop::on_injection_thread();
+    let mut desktop = WindowsDesktop::on_injection_thread();
     let before = snapshot();
     let w = f.window.0 as usize;
     let rect = || desktop.window_rect(w).unwrap();
@@ -29,8 +29,12 @@ fn check(mut f: Fixture) {
         );
         assert_eq!(snapshot(), before);
         f.button(end.0, end.1, false);
-        pump();
-        assert_eq!(snapshot(), before);
+        let messages = pump();
+        assert_eq!(snapshot(), before, "drag {start:?} -> {end:?}");
+        assert!(
+            !messages.iter().any(|m| m.0 == WM_ACTIVATE),
+            "target activated during {start:?} -> {end:?}"
+        );
     };
     let caption_y = (100..180)
         .find(|&y| desktop.hit_test(w, (230, y)) == Hit::Caption)
@@ -48,6 +52,7 @@ fn check(mut f: Fixture) {
     assert_eq!((rect().width, rect().height), (220, 150));
     // Grow again to leave ample room for caption buttons at high DPI.
     drag((368, 298), corner);
+    let normal = rect();
     let button = |w| {
         let r = rect();
         (r.origin.1.max(0)..r.origin.1 + 80)
@@ -65,5 +70,18 @@ fn check(mut f: Fixture) {
         drag(p, p);
         assert_eq!(desktop.is_zoomed(w), zoomed);
     }
-    assert_eq!(rect().origin, (150, 150));
+    assert_eq!(rect(), normal);
+    assert_eq!(normal.origin, (150, 150));
+    for (cmd, zoomed) in [(SC_MAXIMIZE, true), (SC_RESTORE, false)] {
+        desktop.menu_command(w, true, cmd).unwrap();
+        assert!(!pump().iter().any(|m| m.0 == WM_ACTIVATE));
+        assert_eq!(snapshot(), before);
+        assert_eq!(desktop.is_zoomed(w), zoomed);
+        let actual = desktop.window_rect(w).unwrap();
+        if zoomed {
+            assert!(actual.width > normal.width && actual.height > normal.height);
+        } else {
+            assert_eq!(actual, normal);
+        }
+    }
 }

@@ -38,9 +38,9 @@
 
 ### D3 最大化與還原
 
-- 放開在 `Maximize` 上（按下與放開都在同一個按鈕上）：依 `IsZoomed(root)` 送 `WM_SYSCOMMAND` `SC_RESTORE` 或 `SC_MAXIMIZE`（`PostMessageW`，與現有 `Close`/`Minimize` 相同）。
+- 放開在 `Maximize` 上（按下與放開都在同一個按鈕上）：依 `IsZoomed(root)` 切換還原或最大化。關閉與最小化維持以 `PostMessageW` 傳送系統命令。
 - 雙擊 `Caption`：沿用現有雙擊判定（`double_click_policy`）。第二次按下時若仍在同一視窗的 `Caption`，送同一個切換命令，並取消這次拖曳。
-- 實作時須在互動桌面測試中確認 `SC_MAXIMIZE` 不會啟用視窗；若會，改用 `ShowWindow(root, SW_SHOWMAXNOACTIVE)`／`SW_SHOWNOACTIVATE`。
+- Win32 測試確認 `SC_MAXIMIZE` 會讓標準視窗收到 `WM_ACTIVATE`，且 Windows 並未提供 `SW_SHOWMAXNOACTIVE`。最大化時先以 `GetWindowPlacement` 取得正常位置，設定 `WS_MAXIMIZE` 後以 `SetWindowPos` 套用所在螢幕的工作區及對應 DPI 的框線寬度，帶入 `SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER`。還原使用 `ShowWindow(root, SW_SHOWNOACTIVATE)`。測試同時檢查目標是否收到啟用通知、Host 前景視窗與游標是否改變，以及還原後的完整矩形。
 
 ### D4 捲軸
 
@@ -56,7 +56,7 @@
 - 錨點：選單列項目用 `GetMenuItemRect(root, hmenu, index)` 找出 Guest 點到的項目，下拉選單出現在該項目下緣；系統選單出現在按下的位置。座標換成相對主螢幕的 0–1 比例。
 - 若讀不出任何可顯示的項目，回報新的原因 `menu`。
 - 快照：Host 為每次開啟產生 `token`（遞增 u32），保留「視窗、選單種類、可選 id 集合」。同一時間只保留最新一份。Guest 選取時須帶相同 `token`，id 必須在集合內，視窗須仍存在且通過 `classify`，否則不執行，並回報 `no-target`。
-- 執行：選單列項目 `PostMessageW(root, WM_COMMAND, MAKEWPARAM(id, 0), 0)`；系統選單項目 `PostMessageW(root, WM_SYSCOMMAND, id, 0)`。
+- 執行：選單列項目 `PostMessageW(root, WM_COMMAND, MAKEWPARAM(id, 0), 0)`；系統選單的最大化與還原沿用 D3，其餘項目 `PostMessageW(root, WM_SYSCOMMAND, id, 0)`。
 - 為什麼不在 Host 端開出真正的選單：`TrackPopupMenu` 與 `WM_SYSCOMMAND SC_KEYMENU` 會以 Host 實體游標與鍵盤追蹤，並啟用視窗，違反不影響 Host 的要求。
 - 風險：部分程式只在真的開出選單時才更新項目（未處理 `WM_INITMENUPOPUP`）；這時顯示的狀態可能過時，但執行的命令仍正確。
 
@@ -93,7 +93,7 @@ Guest→Host（`input` 通道）：
 
 ## Risks / Trade-offs
 
-- [某些程式在 `SC_MAXIMIZE` 時會自行啟用視窗] → D3 要求互動桌面測試驗證，失敗則改用 `ShowWindow` 的不啟用變體。
+- [自繪框線程式可能拒絕變更最大化樣式或尺寸] → D3 以標準視窗驗證，無法套用時回報 `nonclient`。
 - [`GetMenuItemInfoW` 跨行程讀取文字在少數程式會失敗或拿到空字串] → 略過該項；全部失敗時回報 `menu`。
 - [`WM_INITMENUPOPUP` 送給沒回應的程式會卡住] → `SMTO_ABORTIFHUNG` 加 200 ms 逾時，逾時就不送直接讀。
 - [拖曳時高頻 `SetWindowPos` 讓重繪慢的程式閃爍] → 限 60 Hz，放開時補最後一次。
