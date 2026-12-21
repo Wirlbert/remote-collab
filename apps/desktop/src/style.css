@@ -58,7 +58,8 @@ video { grid-column: 1 / -1; grid-row: 3; background: black; width: 100%; height
 .remote-tip { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); max-width: 90vw; width: max-content; pointer-events: none; border-radius: 10px; padding: 10px 16px; background: #153331; color: white; box-shadow: 0 2px 14px #0003 }
 #settings { margin-left: auto }
 #settings-form label { display: block; margin-top: 14px; font-weight: 600 }
-#settings-form input, #settings-form textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid #98b5b1; border-radius: 7px; margin-top: 4px; color: inherit; font-weight: normal }
+#settings-form input[type=checkbox] { margin-right: 8px; accent-color: #05665d }
+#settings-form input:not([type=checkbox]), #settings-form textarea { display: block; width: 100%; padding: 8px 10px; border: 1px solid #98b5b1; border-radius: 7px; margin-top: 4px; color: inherit; font-weight: normal }
 #settings-form small { color: #526662 }
 #settings-form [role=alert] { color: #a52531 }
 @media (max-width: 510px) { nav button { padding-inline: 9px } }

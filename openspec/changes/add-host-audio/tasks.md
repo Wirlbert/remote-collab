@@ -13,7 +13,7 @@
 
 ## 3. Host 端（`crates/core`、`apps/desktop/src-tauri`、Host 介面）
 
-- [ ] 3.1 `config.rs` 新增 `share_audio`（預設 `true`，舊設定檔缺欄位為 `true`）與設定頁開關；驗證：`cargo test -p core config::` 新增缺欄位與保存往返測試；`settings.test.ts` 測試開關讀寫
+- [x] 3.1 `config.rs` 新增 `share_audio`（預設 `true`，舊設定檔缺欄位為 `true`）與設定頁開關；驗證：`cargo test -p core config::` 新增缺欄位與保存往返測試；`settings.test.ts` 測試開關讀寫
 - [ ] 3.2 Host 串接（design D4、D5、D6）：連線後依 `share_audio` 啟動或不啟動 `AudioPipeline`、連線中切換開關 1 秒內停止／恢復並送 `audio` 通知、擷取失敗顯示「無法擷取這台電腦的聲音」、會話結束與中斷時停止；Host 控制區開關與說明文字；同意視窗在開關開啟時多一行聲音告知；驗證：`cargo test -p desktop` 測試開關切換時管線啟停與通知順序、擷取失敗不影響視訊管線；`app.test.ts` 測試控制區開關呼叫對應 Tauri 指令、同意視窗依設定顯示或隱藏聲音告知、失敗提示
 
 ## 4. Guest 端

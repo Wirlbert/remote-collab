@@ -17,6 +17,7 @@ pub struct Config {
     pub stun_servers: Vec<String>,
     pub device_name: String,
     pub show_peer_cursor: bool,
+    pub share_audio: bool,
 }
 
 impl Default for Config {
@@ -25,6 +26,7 @@ impl Default for Config {
             signaling_url: PUBLIC_SIGNALING_URL.into(),
             stun_servers: vec!["stun:stun.l.google.com:19302".into()],
             show_peer_cursor: true,
+            share_audio: true,
             device_name: env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into()),
         }
     }
@@ -93,6 +95,21 @@ fn legacy_config_shows_peer_cursor_by_default() {
 }
 
 #[test]
+fn legacy_audio_default_and_saved_preference() -> Result<()> {
+    let file = env::temp_dir().join(format!("{}.toml", uuid::Uuid::new_v4()));
+    fs::write(&file, r#"device_name = "舊裝置""#)?;
+    let mut config = Config::load(&file)?;
+    assert!(config.share_audio && Config::default().share_audio);
+    for enabled in [false, true] {
+        config.share_audio = enabled;
+        config.save(&file)?;
+        assert_eq!(Config::load(&file)?, config);
+    }
+    fs::remove_file(file)?;
+    Ok(())
+}
+
+#[test]
 fn missing_file_uses_public_signaling() -> Result<()> {
     let file = env::temp_dir()
         .join(uuid::Uuid::new_v4().to_string())
@@ -108,6 +125,7 @@ fn legacy_default_migrates_only_in_memory() -> Result<()> {
     let mut config = Config {
         device_name: "測試電腦".into(),
         show_peer_cursor: true,
+        share_audio: true,
         signaling_url: LEGACY_DEFAULT_URL.into(),
         stun_servers: vec!["stun:custom.example".into()],
     };
@@ -145,6 +163,7 @@ fn defaults_and_round_trip() -> Result<()> {
     original.save(&file)?;
     let mut offline = Config {
         show_peer_cursor: false,
+        share_audio: false,
         device_name: "測試電腦".into(),
         stun_servers: vec![],
         signaling_url: "ws://192.168.1.20:8787/ws".into(),
