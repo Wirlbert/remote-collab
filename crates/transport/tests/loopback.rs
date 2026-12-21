@@ -232,3 +232,98 @@ async fn control_heartbeat_and_close() -> Result<()> {
     host.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn restart_ice_preserves_control() -> Result<()> {
+    use collab_core::{protocol::Payload, session::Event};
+    use webrtc::{
+        data_channel::data_channel_state::RTCDataChannelState,
+        ice_transport::ice_connection_state::RTCIceConnectionState as Ice,
+    };
+    let (tx, mut events) = unbounded_channel();
+    let mut host = Host::new(vec![], tx).await?;
+    let guest = receiver().await?;
+    let (channels, mut rx) = unbounded_channel();
+    let (messages, mut incoming) = unbounded_channel();
+    guest.on_data_channel(Box::new(move |dc| {
+        if dc.label() == "control" {
+            let messages = messages.clone();
+            dc.on_message(Box::new(move |msg| {
+                let _ = messages.send(msg.data);
+                Box::pin(async {})
+            }));
+            let _ = channels.send(dc);
+        }
+        Box::pin(async {})
+    }));
+    pair(&host, &guest).await?;
+    let control = timeout(Duration::from_secs(4), rx.recv()).await?.unwrap();
+    // Complete the initial SCTP handshake and observe a heartbeat before disrupting ICE.
+    timeout(Duration::from_secs(5), async {
+        while incoming.recv().await.unwrap().as_ref() != br#"{"t":"ping"}"# {}
+    })
+    .await
+    .expect("initial control heartbeat");
+    control.send_text(r#"{"t":"ping"}"#).await?;
+    // Let the SCTP delayed acknowledgement for the first heartbeat complete.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while events.try_recv().is_ok() {}
+    let old = host.pc.local_description().await.unwrap().sdp;
+    let Payload::Offer { sdp } = host.restart_ice().await? else {
+        panic!()
+    };
+    assert_ne!(
+        old.lines().find(|s| s.starts_with("a=ice-ufrag:")),
+        sdp.lines().find(|s| s.starts_with("a=ice-ufrag:"))
+    );
+    timeout(Duration::from_secs(8), async {
+        // As for the initial handshake, exchange complete descriptions so neither
+        // side loses a late trickle candidate when the first pair is selected.
+        host.pc.gathering_complete_promise().await.recv().await;
+        guest
+            .set_remote_description(host.pc.local_description().await.unwrap())
+            .await?;
+        let answer = guest.create_answer(None).await?;
+        guest.set_local_description(answer).await?;
+        guest.gathering_complete_promise().await.recv().await;
+        host.remote(Payload::Answer {
+            sdp: guest.local_description().await.unwrap().sdp,
+        })
+        .await?;
+        // Ignore any Connected state still visible from the initial handshake.
+        loop {
+            match events.recv().await.unwrap() {
+                Event::IceConnected => break,
+                Event::Bye => anyhow::bail!("control closed during restart"),
+                _ => {}
+            }
+        }
+        while ![host.pc.ice_connection_state(), guest.ice_connection_state()]
+            .iter()
+            .all(|s| matches!(s, Ice::Connected | Ice::Completed))
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .expect("restart handshake")?;
+    assert_eq!(control.ready_state(), RTCDataChannelState::Open);
+    assert_eq!(host.control.ready_state(), RTCDataChannelState::Open);
+    host.set_control(true).await?;
+    timeout(Duration::from_secs(8), async {
+        while incoming.recv().await.unwrap().as_ref() != br#"{"t":"control","enabled":true}"# {}
+    })
+    .await
+    .expect("post-restart Host control");
+    control.send_text(r#"{"t":"bye"}"#).await?;
+    timeout(Duration::from_secs(8), async {
+        while events.recv().await.unwrap() != Event::Bye {}
+    })
+    .await
+    .expect("post-restart Guest control");
+    assert_eq!(host.control.ready_state(), RTCDataChannelState::Open);
+    host.close().await;
+    guest.close().await?;
+    Ok(())
+}

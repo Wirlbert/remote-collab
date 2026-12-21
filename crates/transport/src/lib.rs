@@ -12,8 +12,8 @@ use webrtc::{
     ice_transport::{ice_candidate::RTCIceCandidateInit, ice_server::RTCIceServer},
     interceptor::registry::Registry,
     peer_connection::{
-        RTCPeerConnection, configuration::RTCConfiguration,
-        sdp::session_description::RTCSessionDescription,
+        RTCPeerConnection, configuration::RTCConfiguration, offer_answer_options::RTCOfferOptions,
+        sdp::session_description::RTCSessionDescription, signaling_state::RTCSignalingState,
     },
     rtp_transceiver::{
         RTCRtpTransceiverInit,
@@ -117,7 +117,22 @@ impl Host {
     }
 
     pub async fn offer(&self) -> Result<Payload> {
-        let offer = self.pc.create_offer(None).await?;
+        self.local_offer(None).await
+    }
+
+    pub async fn restart_ice(&mut self) -> Result<Payload> {
+        let offer = self
+            .local_offer(Some(RTCOfferOptions {
+                ice_restart: true,
+                ..Default::default()
+            }))
+            .await?;
+        self.pending.clear();
+        Ok(offer)
+    }
+
+    async fn local_offer(&self, options: Option<RTCOfferOptions>) -> Result<Payload> {
+        let offer = self.pc.create_offer(options).await?;
         let sdp = offer.sdp.clone();
         self.pc.set_local_description(offer).await?;
         Ok(Payload::Offer { sdp })
@@ -144,7 +159,10 @@ impl Host {
                     sdp_mline_index: sdp_m_line_index,
                     username_fragment: None,
                 };
-                if self.pc.remote_description().await.is_some() {
+                // During a restart the old remote description is still visible.
+                if self.pc.signaling_state() != RTCSignalingState::HaveLocalOffer
+                    && self.pc.remote_description().await.is_some()
+                {
                     self.pc.add_ice_candidate(c).await?;
                 } else if self.pending.len() < 256 {
                     self.pending.push(c);
