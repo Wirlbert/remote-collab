@@ -14,6 +14,8 @@ export type Session = {
   encoder?: string
   interrupted?: boolean
   show_peer_cursor?: boolean
+  share_audio?: boolean
+  audio_unavailable?: boolean
   peer?: { name: string; host: boolean }
 }
 
@@ -68,6 +70,9 @@ export function mount(root: HTMLElement, invoke: Command) {
           <label><input type="checkbox" role="switch" id="control" aria-describedby="shortcut">允許對方操作</label>
           <p id="shortcut"></p>
           <label><input type="checkbox" role="switch" id="peer-cursor" checked>顯示對方游標</label>
+          <label><input type="checkbox" role="switch" id="share-audio" aria-describedby="audio-info audio-error" checked>分享電腦聲音</label>
+          <small id="audio-info">對方會聽到這台電腦播放的所有聲音</small>
+          <p id="audio-error" role="alert"></p>
         </div>
         <button id="action" class="primary"></button>
       </article>
@@ -97,6 +102,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     <dialog id="consent" aria-labelledby="prompt">
       <h2 id="prompt">允許對方觀看畫面？</h2>
       <p><b id="guest-name"></b> 想觀看您的主螢幕。請先確認對方身分。</p>
+      <p id="consent-audio" hidden>對方也會聽到這台電腦播放的聲音</p>
       <p id="remaining"></p>
       <div class="actions"><button id="deny">拒絕</button><button id="allow" class="primary">允許</button></div>
     </dialog>`
@@ -177,6 +183,20 @@ export function mount(root: HTMLElement, invoke: Command) {
   el("action").onclick = () => void send(active ? "stop_sharing" : "start_sharing")
   const toggle = el<HTMLInputElement>("control")
   const cursorToggle = el<HTMLInputElement>("peer-cursor")
+  const audioToggle = el<HTMLInputElement>("share-audio")
+  audioToggle.onchange = async () => {
+    const enabled = audioToggle.checked
+    audioToggle.disabled = true
+    try {
+      await invoke("set_share_audio", { enabled })
+      if (!enabled) el("audio-error").textContent = ""
+    } catch (e) {
+      audioToggle.checked = !enabled
+      error(e)
+    } finally {
+      audioToggle.disabled = false
+    }
+  }
   cursorToggle.onchange = async () => {
     const enabled = cursorToggle.checked
     cursorToggle.disabled = true
@@ -213,6 +233,10 @@ export function mount(root: HTMLElement, invoke: Command) {
     el("status").textContent = interrupted ? "連線不穩，正在重新連線…" : labels[state.status]
     el("status").classList.toggle("live", sharing && !interrupted)
     if (el("permissions").hidden && sharing && state.peer?.host) cursorToggle.checked = state.show_peer_cursor ?? true
+    if (el("permissions").hidden && sharing && state.peer?.host) audioToggle.checked = state.share_audio ?? true
+    el("consent-audio").hidden = !(state.share_audio ?? true)
+    el("audio-error").textContent = sharing && state.audio_unavailable && audioToggle.checked
+      ? "無法擷取這台電腦的聲音" : ""
     el("permissions").hidden = watching || !sharing || !state.peer?.host
     control(allowed)
     if (!sharing) shortcut(true)

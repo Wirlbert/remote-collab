@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod control;
 mod shortcut;
 use capture::EncoderKind;
@@ -19,17 +20,24 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::watch;
 use transport::{Host, StreamNotice};
 
 type CommandResult<T = ()> = Result<T, String>;
 
 #[derive(Default)]
-struct Session(Mutex<Option<(UnboundedSender<Event>, Control)>>);
+struct Session(Mutex<Option<SessionHandle>>);
+
+struct SessionHandle {
+    tx: UnboundedSender<Event>,
+    control: Control,
+    audio: watch::Sender<bool>,
+}
 
 impl Session {
     fn send(&self, event: Event) -> CommandResult {
         let slot = self.0.lock().unwrap();
-        let (tx, control) = slot.as_ref().ok_or("尚未開啟會話")?;
+        let SessionHandle { tx, control, .. } = slot.as_ref().ok_or("尚未開啟會話")?;
         if matches!(event, Event::Leave) {
             control.disconnect();
         }
@@ -55,11 +63,16 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
     let (tx, rx) = unbounded_channel();
     let session = app.state::<Session>();
     let mut slot = session.0.lock().unwrap();
-    if slot.as_ref().is_some_and(|(tx, _)| !tx.is_closed()) {
+    if slot.as_ref().is_some_and(|s| !s.tx.is_closed()) {
         return Err("請先中斷目前會話".into());
     }
     let control = Control::default();
-    *slot = Some((tx.clone(), control.clone()));
+    let (audio, audio_settings) = watch::channel(settings.share_audio);
+    *slot = Some(SessionHandle {
+        tx: tx.clone(),
+        control: control.clone(),
+        audio,
+    });
     drop(slot);
     let (out, notices) = unbounded_channel();
     let url = settings.signaling_url.clone();
@@ -72,6 +85,7 @@ fn begin(app: AppHandle, code: Option<String>) -> CommandResult {
             tx,
             notices,
             control,
+            audio_settings,
             |control| shortcut::Registration::register(&app, control),
             |name, payload| {
                 let _ = app.emit(name, payload);
@@ -95,18 +109,28 @@ fn set_control(session: tauri::State<'_, Session>, enabled: bool) -> CommandResu
         .unwrap()
         .as_ref()
         .ok_or("尚未開啟會話")?
-        .1
+        .control
         .set(enabled)
 }
 #[tauri::command]
 fn set_peer_cursor(session: tauri::State<'_, Session>, enabled: bool) -> CommandResult {
     let slot = session.0.lock().unwrap();
-    let (_, control) = slot.as_ref().ok_or("尚未開啟會話")?;
+    let SessionHandle { control, .. } = slot.as_ref().ok_or("尚未開啟會話")?;
     control.set_peer_cursor(enabled, || {
         let mut settings = config()?;
         settings.show_peer_cursor = enabled;
         save_config(settings)
     })
+}
+
+#[tauri::command]
+fn set_share_audio(session: tauri::State<'_, Session>, enabled: bool) -> CommandResult {
+    let slot = session.0.lock().unwrap();
+    let handle = slot.as_ref().ok_or("尚未開啟會話")?;
+    let mut settings = config()?;
+    settings.share_audio = enabled;
+    save_config(settings)?;
+    handle.audio.send(enabled).map_err(|_| "會話已結束".into())
 }
 
 #[tauri::command]
@@ -212,12 +236,14 @@ async fn bridge(
     tx: UnboundedSender<Event>,
     mut notices: UnboundedReceiver<Notice>,
     control: Control,
+    mut audio_settings: watch::Receiver<bool>,
     register: impl Fn(Control) -> Option<shortcut::Registration>,
     emit: impl Fn(&str, Value),
 ) {
     let (media, mut updates) = unbounded_channel();
     let mut host: Option<Host> = None;
     let mut pipeline = None;
+    let mut sound = audio::Sharing::default();
     let (feedback, mut input_notices) = unbounded_channel();
     let mut worker: Option<Worker> = None;
     let mut cursor = HostCursor::default();
@@ -232,8 +258,13 @@ async fn bridge(
             .show_peer_cursor()
             .unwrap_or(settings.show_peer_cursor)
     };
-    let publish = |state: &State, kind: Option<EncoderKind>| {
+    let publish = |state: &State,
+                   kind: Option<EncoderKind>,
+                   enabled: bool,
+                   sound: Option<transport::AudioState>| {
         let mut ui = json!(state);
+        ui["share_audio"] = json!(enabled);
+        ui["audio_unavailable"] = json!(sound == Some(transport::AudioState::Unavailable));
         ui["show_peer_cursor"] = json!(show_peer_cursor());
         ui["signaling_url"] = json!(settings.signaling_url);
         ui["stun_servers"] = json!(settings.stun_servers);
@@ -244,8 +275,29 @@ async fn bridge(
         emit("session://state", ui);
     };
     loop {
+        let enabled = *audio_settings.borrow_and_update();
+        if let Some(host) = &host {
+            let active = matches!(
+                current,
+                State::Connected {
+                    interrupted: false,
+                    ..
+                }
+            );
+            if let Some(state) = sound.sync(active, enabled, |tx| host.audio(tx)) {
+                audio::notify(host, state).await;
+                publish(&current, encoder, enabled, sound.state);
+            }
+        }
         tokio::select! {
             biased;
+            Ok(()) = audio_settings.changed() => continue,
+            status = sound.update() => {
+                if let Some(host) = &host {
+                    publish(&current, encoder, enabled, sound.state);
+                    audio::notify(host, status).await;
+                }
+            }
             notice=notices.recv()=>match notice {
                 Some(Notice::State(state))=>{
                     if matches!(state,State::Ended{..}) {
@@ -264,7 +316,7 @@ async fn bridge(
                         && !matches!(&current,State::Connected{signaling:previous,..} if previous==signaling) {
                         eprintln!("Signaling: {signaling:?}");
                     }
-                    publish(&state,encoder);
+                    publish(&state,encoder,enabled,sound.state);
                     if let State::AwaitingConsent{guest_name,request_id,..}=&state {
                         emit("session://consent-request",json!({"guestName":guest_name,"requestId":request_id}));
                     }
@@ -345,7 +397,7 @@ async fn bridge(
                 }
             }
             Some(update)=updates.recv()=>match update {
-                StreamNotice::Encoder(kind)=>{encoder=Some(kind);publish(&current,encoder);}
+                StreamNotice::Encoder(kind)=>{encoder=Some(kind);publish(&current,encoder,enabled,sound.state);}
                 StreamNotice::Failed(e)=>{eprintln!("Capture failed: {e}");let _=tx.send(Event::IceFailed);}
             }
         }
@@ -353,6 +405,7 @@ async fn bridge(
     control.disconnect();
     drop(shortcut);
     drop(worker);
+    drop(sound);
     drop(pipeline);
     if let Some(host) = host {
         emit("session://control", json!({"enabled":false}));
@@ -381,6 +434,7 @@ fn main() {
             set_fullscreen,
             set_control,
             set_peer_cursor,
+            set_share_audio,
             start_sharing,
             stop_sharing,
             join,
@@ -476,6 +530,7 @@ mod tests {
             tx,
             notices,
             Control::default(),
+            watch::channel(true).1,
             |_| None,
             |name, data| {
                 if name == "session://state" {
@@ -494,7 +549,11 @@ mod tests {
     #[tokio::test]
     async fn commands_and_notices() {
         let (tx, mut rx) = unbounded_channel();
-        let session = Session(Mutex::new(Some((tx.clone(), Control::default()))));
+        let session = Session(Mutex::new(Some(SessionHandle {
+            tx: tx.clone(),
+            control: Control::default(),
+            audio: watch::channel(true).0,
+        })));
         for event in [
             Event::Consent(Default::default(), true),
             Event::Local(Payload::Answer {
@@ -537,6 +596,7 @@ mod tests {
             tx,
             notices,
             Control::default(),
+            watch::channel(true).1,
             |_| None,
             |name, data| events.lock().unwrap().push((name.to_owned(), data)),
         )

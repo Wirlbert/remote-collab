@@ -160,3 +160,29 @@ test("Host cursor switch saves independently of control and restores on failure"
   expect(toggle.checked).toBe(false)
   expect(document.querySelector("#error")?.textContent).toBe("設定寫入失敗")
 })
+
+test.each([true, false])("Host audio consent and live switch (enabled=%s)", async enabled => {
+  vi.useFakeTimers()
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, invoke)
+  ui.update({ status: "AwaitingConsent", request_id: "a", guest_name: "B", share_audio: enabled })
+  const notice = document.getElementById("consent-audio")!
+  expect(notice.hidden).toBe(!enabled)
+  expect(notice.textContent).toBe("對方也會聽到這台電腦播放的聲音")
+  const connected = { status: "Connected" as const, peer: { host: true, name: "B" }, share_audio: enabled }
+  ui.update(connected)
+  const toggle = document.querySelector<HTMLInputElement>("#share-audio")!
+  expect(toggle.checked).toBe(enabled)
+  expect(document.getElementById("audio-info")?.textContent).toBe("對方會聽到這台電腦播放的所有聲音")
+  ui.update({ ...connected, audio_unavailable: true })
+  expect(document.getElementById("audio-error")?.textContent).toBe(enabled ? "無法擷取這台電腦的聲音" : "")
+  expect(toggle.disabled).toBe(false)
+  toggle.click()
+  await Promise.resolve()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("set_share_audio", { enabled: !enabled })
+  expect(toggle.checked).toBe(!enabled)
+  expect(document.getElementById("audio-error")?.textContent).toBe("")
+  ui.update({ status: "Ended" })
+})

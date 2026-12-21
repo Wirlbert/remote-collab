@@ -53,6 +53,9 @@ video { grid-column: 1 / -1; grid-row: 3; background: black; width: 100%; height
 #permissions input[role=switch]::before { content: ""; display: block; background: white; width: 18px; height: 18px; border-radius: 50% }
 #permissions input[role=switch]:checked { background: #05665d }
 #permissions input[role=switch]:checked::before { transform: translateX(18px) }
+#permissions label + label, #shortcut + label { margin-top: 12px }
+#audio-info { color: #526662 }
+#audio-error { color: #a52531; margin-top: 4px; font-size: 14px }
 #shortcut { margin: 5px 0 0; font-size: 14px }
 .remote-keyboard { position: fixed; top: 140px; left: 12px; width: 1px; height: 1px; opacity: 0; pointer-events: none }
 .remote-tip { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%); max-width: 90vw; width: max-content; pointer-events: none; border-radius: 10px; padding: 10px 16px; background: #153331; color: white; box-shadow: 0 2px 14px #0003 }
