@@ -1,3 +1,5 @@
+pub mod audio;
+
 use anyhow::{Context, Result};
 use windows::{
     Win32::{

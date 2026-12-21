@@ -427,6 +427,7 @@ dependencies = [
  "openh264",
  "png",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

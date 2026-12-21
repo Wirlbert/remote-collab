@@ -2,7 +2,7 @@
 
 ## 1. 擷取與編碼（`crates/capture`）
 
-- [ ] 1.1 `platform/audio.rs` 依 design D1、D2：程序迴路擷取（排除自己的程序樹、要求 48 kHz 立體聲 f32）、失敗時退回端點迴路擷取（下混／重新取樣、預設裝置變更時重開）、兩者皆失敗回報不可用並每 10 秒重試；對外提供安全的 20 ms 音框來源；`unsafe` 集中且附 `// SAFETY:`；驗證：`cargo test -p capture audio` 新增測試——重新取樣與下混的純函式（44.1 kHz、單聲道、5.1 聲道輸入）、補零與積壓丟棄（假時鐘）；互動測試（無播放裝置時自動略過並印出原因）開啟擷取 300 ms 至少取得 14 個 20 ms 音框；另一互動測試在本程序以 WASAPI 播放 1 kHz 正弦波，確認程序迴路擷取到的音框能量低於門檻（證明有排除自己）
+- [x] 1.1 `platform/audio.rs` 依 design D1、D2：程序迴路擷取（排除自己的程序樹、要求 48 kHz 立體聲 f32）、失敗時退回端點迴路擷取（下混／重新取樣、預設裝置變更時重開）、兩者皆失敗回報不可用並每 10 秒重試；對外提供安全的 20 ms 音框來源；`unsafe` 集中且附 `// SAFETY:`；驗證：`cargo test -p capture audio` 新增測試——重新取樣與下混的純函式（44.1 kHz、單聲道、5.1 聲道輸入）、補零與積壓丟棄（假時鐘）；互動測試（無播放裝置時自動略過並印出原因）開啟擷取 300 ms 至少取得 14 個 20 ms 音框；另一互動測試在本程序以 WASAPI 播放 1 kHz 正弦波，確認程序迴路擷取到的音框能量低於門檻（證明有排除自己）
 - [ ] 1.2 `audio_encoder.rs` 依 design D3：靜態連結的 Opus 編碼器包裝（48 kHz、立體聲、96 kbps、FEC）；驗證：`cargo test -p capture audio_encoder` 將 1 秒 1 kHz 正弦波編碼成 50 個封包、全部非空且 ≤ 400 bytes，用 Opus 解碼器還原後與原訊號的頻率峰值相同；靜音音框編碼結果 ≤ 10 bytes；`cargo build --release -p desktop` 後確認輸出目錄沒有新增需要隨附的 DLL（記錄在 commit 訊息）
 
 ## 2. 傳輸（`crates/transport`）

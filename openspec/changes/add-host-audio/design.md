@@ -3,7 +3,7 @@
 - Host 端媒體由 Rust（webrtc-rs 0.14）送出：`crates/transport/src/lib.rs` 只註冊 H.264（PT 125），一個 sendonly 視訊 transceiver，`TrackLocalStaticSample` 的 stream id 為 `desktop`；`stream.rs` 的 `Pipeline` 以專用執行緒擷取與編碼，drop 時停止。
 - Guest 端是 WebView2 裡的瀏覽器 `RTCPeerConnection`（`apps/desktop/src/guest.ts`）。`ontrack` 目前只接 `kind === "video"`，其他軌直接忽略；`<video>` 帶 `muted autoplay`（為了自動播放）。
 - 因此 Guest 端的 Opus 解碼、抖動緩衝與播放都由瀏覽器負責，本變更在 Guest 端只需處理播放元素與 UI。
-- 專案需求 Windows 10 21H2+，可使用 Windows 10 2004（build 19041）加入的「程序迴路擷取」。
+- 專案需求 Windows 10 21H2+，[程序迴路擷取](https://learn.microsoft.com/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode) 要求 build 20348 以上，較舊組建需依 D1 退回端點模式。
 - 舊版 Guest 遇到音訊軌會走 `ontrack` 的早退分支，天然相容。
 
 ## Goals / Non-Goals

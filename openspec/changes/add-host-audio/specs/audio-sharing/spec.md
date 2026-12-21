@@ -1,14 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: Host 擷取並傳送電腦聲音
-Host 開啟「分享電腦聲音」且會話已連線時，系統 SHALL 擷取 Host 電腦正在播放的聲音，以 48 kHz 立體聲 Opus 編碼，經既有的加密 P2P 連線（DTLS-SRTP）送給 Guest。擷取 MUST 排除 RemoteCollab 自己的程序樹所發出的聲音。沒有聲音播放時，系統 MUST 仍以固定 20 ms 間隔送出靜音音框，使接收端時間軸連續。Host 的預設播放裝置變更（例如插上耳機）後，系統 MUST 在 3 秒內繼續擷取新裝置的聲音，不需重新連線。
+Host 開啟「分享電腦聲音」且會話已連線時，系統 SHALL 擷取 Host 電腦正在播放的聲音，以 48 kHz 立體聲 Opus 編碼，經既有的加密 P2P 連線（DTLS-SRTP）送給 Guest。系統 MUST 優先使用程序迴路擷取並排除 RemoteCollab 自己的程序樹。僅在程序迴路無法啟用時，依 D1 退回預設端點擷取，此時無法排除本程式的聲音。沒有聲音播放時，系統 MUST 仍以固定 20 ms 間隔送出靜音音框，使接收端時間軸連續。Host 的預設播放裝置變更（例如插上耳機）後，系統 MUST 在 3 秒內繼續擷取新裝置的聲音，不需重新連線。
 
 #### Scenario: Guest 聽到 Host 播放的影片聲音
 - **WHEN** 會話已連線、Host 的「分享電腦聲音」為開啟，Host 在瀏覽器播放影片
 - **THEN** Guest 聽到該影片的聲音
 
 #### Scenario: 不擷取 RemoteCollab 自己的聲音
-- **WHEN** RemoteCollab（Host 程序或其 WebView2 子程序）播放提示音
+- **WHEN** 使用程序迴路擷取，RemoteCollab（Host 程序或其 WebView2 子程序）播放提示音
 - **THEN** 該聲音不會出現在送給 Guest 的音訊中
 
 #### Scenario: 沒有聲音時持續送出靜音
