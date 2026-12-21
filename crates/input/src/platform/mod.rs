@@ -24,6 +24,7 @@ mod classify;
 mod keyboard;
 mod menu;
 mod scroll;
+mod window_list;
 pub struct WindowsDesktop {
     targets: classify::Targets,
     automation: Option<scroll::Automation>,
@@ -168,6 +169,28 @@ impl WindowsDesktop {
     }
 }
 impl Desktop for WindowsDesktop {
+    fn windows(&self) -> Vec<(Win, String)> {
+        window_list::enumerate(self)
+    }
+    fn minimized(&self, w: Win) -> bool {
+        // SAFETY: This read-only query accepts an opaque window handle.
+        unsafe { IsIconic(hwnd(w)) }.as_bool()
+    }
+    fn raise(&mut self, w: Win) -> Posted {
+        // SAFETY: Only change stacking order. Neither the window nor its owner is activated.
+        unsafe {
+            SetWindowPos(
+                hwnd(w),
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        }
+        .map_err(|_| Reason::NoTarget)
+    }
     fn monitor_rect(&self) -> Option<Rect> {
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,

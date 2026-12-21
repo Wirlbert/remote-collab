@@ -15,6 +15,7 @@ mod menu;
 use menu::Snapshot;
 pub use menu::{Menu, MenuItem, MenuOpen};
 mod scroll;
+mod windows;
 use frame::FramePress;
 use scroll::ScrollPress;
 pub use scroll::{ScrollBar, ScrollCommand};
@@ -85,6 +86,9 @@ impl Rect {
 }
 
 pub trait Desktop {
+    fn windows(&self) -> Vec<(Win, String)>;
+    fn minimized(&self, w: Win) -> bool;
+    fn raise(&mut self, w: Win) -> Posted;
     fn monitor_rect(&self) -> Option<Rect>;
     fn window_rect(&self, w: Win) -> Option<Rect>;
     /// Apply without activating or changing z-order.
@@ -131,6 +135,8 @@ pub struct Injector<D> {
     last_caption: Option<(Win, Point, Instant)>,
     menu: Option<Snapshot>,
     menu_token: u32,
+    window_token: u32,
+    windows: Vec<Win>,
     pending_menu: Option<MenuOpen>,
     scroll: Option<ScrollPress>,
     frame_press: Option<FramePress>,
@@ -155,6 +161,8 @@ impl<D: Desktop> Injector<D> {
             last_caption: None,
             menu: None,
             menu_token: 0,
+            window_token: 0,
+            windows: vec![],
             pending_menu: None,
             scroll: None,
             frame_press: None,
@@ -210,7 +218,8 @@ impl<D: Desktop> Injector<D> {
     }
     fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
         match input {
-            Input::Windows | Input::WindowRaise { .. } => Err(Reason::NoTarget),
+            Input::Windows => self.list_windows(),
+            Input::WindowRaise { token, id } => self.raise_window(token, id),
             Input::Menu { token, id } => self.select_menu(token, id),
             Input::Release => {
                 self.release();
@@ -389,6 +398,7 @@ impl<D: Desktop> Injector<D> {
     fn release(&mut self) {
         self.feedback = None;
         self.accelerators.clear();
+        self.windows.clear();
         if let (Some(w), Some(p)) = (self.capture.take(), self.position.take())
             && self.check(w).is_ok()
         {

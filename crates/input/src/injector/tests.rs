@@ -1,6 +1,8 @@
 use super::*;
 use Button::Left;
 struct Fake {
+    minimized: bool,
+    raised: Vec<Win>,
     combos: Vec<(Win, Combo)>,
     hit: Hit,
     menu_items: Vec<MenuItem>,
@@ -22,6 +24,17 @@ struct Fake {
     width_limits: Option<(i32, i32)>,
 }
 impl Desktop for Fake {
+    fn windows(&self) -> Vec<(Win, String)> {
+        (2..60).map(|w| (w, "字".repeat(130))).collect()
+    }
+    fn minimized(&self, _: Win) -> bool {
+        self.minimized
+    }
+    fn raise(&mut self, w: Win) -> Posted {
+        assert!(!self.minimized);
+        self.raised.push(w);
+        Ok(())
+    }
     fn monitor_rect(&self) -> Option<Rect> {
         Some(Rect {
             origin: (0, 0),
@@ -105,6 +118,9 @@ impl Desktop for Fake {
         Ok(())
     }
     fn system_command(&mut self, w: Win, h: SystemCommand) -> Posted {
+        if h == SystemCommand::Restore {
+            self.minimized = false;
+        }
         self.commands.push((w, h));
         Ok(())
     }
@@ -130,6 +146,8 @@ impl Desktop for Fake {
 fn fixture() -> Injector<Fake> {
     Injector::new(
         Fake {
+            minimized: false,
+            raised: vec![],
             combos: vec![],
             hit: Hit::Client,
             menu_items: vec![],
@@ -665,4 +683,45 @@ fn combo_routes_to_root_then_falls_back_to_child_after_cache_expiry() {
         i.take_feedback(),
         Some(crate::protocol::Notice::ComboUnverified)
     ));
+}
+
+#[test]
+fn window_snapshot_rechecks_target_and_restores_before_raising() {
+    let mut i = fixture();
+    let now = Instant::now();
+    i.keyboard = Some(1);
+    i.inject(key(), now);
+    i.desktop.minimized = true;
+    let list = |i: &mut Injector<Fake>| {
+        i.inject(Input::Windows, now);
+        let Some(crate::protocol::Notice::Windows { token, items }) = i.take_feedback() else {
+            panic!()
+        };
+        assert_eq!(items.len(), 50);
+        assert_eq!(items[0].title.chars().count(), 128);
+        token
+    };
+    let old = list(&mut i);
+    let token = list(&mut i);
+    assert_eq!(i.raise_window(old, 0), Err(Reason::NoTarget));
+    assert_eq!(i.raise_window(token, 50), Err(Reason::NoTarget));
+    i.desktop.blocked = Some(Reason::Elevated);
+    assert_eq!(i.raise_window(token, 0), Err(Reason::NoTarget));
+    i.desktop.blocked = None;
+    assert!(i.desktop.raised.is_empty());
+    assert_eq!(i.inject(Input::WindowRaise { token, id: 0 }, now), None);
+    assert_eq!(i.desktop.commands, [(2, SystemCommand::Restore)]);
+    assert_eq!(i.desktop.raised, [2]);
+    i.inject(key(), now);
+    assert_eq!(
+        i.desktop.keys,
+        [
+            (1, Key::Enter, true),
+            (1, Key::Enter, false),
+            (2, Key::Enter, true)
+        ]
+    );
+    let token = list(&mut i);
+    i.revoke();
+    assert_eq!(i.raise_window(token, 0), Err(Reason::NoTarget));
 }

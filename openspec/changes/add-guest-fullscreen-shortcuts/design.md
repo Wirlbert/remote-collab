@@ -57,7 +57,7 @@
   - Host→Guest：`{"t":"windows","token":9,"items":[{"id":0,"title":"記事本 - 未命名"}]}`。`id` 是這份快照內的索引，`title` 最多 128 字元。
   - Guest→Host：`{"v":1,"t":"window.raise","token":9,"id":0}`。
 - 清單來源：`EnumWindows` 的頂層視窗，條件為可見、未被 cloak（`DwmGetWindowAttribute(DWMWA_CLOAKED)` 為 0）、沒有 `WS_EX_TOOLWINDOW`、沒有 owner、標題非空、與主螢幕有交集（最小化的也列出）、不屬於 RemoteCollab 行程、通過 `classify`（高權限視窗不列出）。依 z-order 排序，最多 50 項。
-- 提升：token 與 id 有效、視窗仍存在且通過 `classify` 時，最小化的先 `PostMessageW(SC_RESTORE)`，再 `SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)`，並把它設為 Guest 的鍵盤目標（先放開原目標上按住的鍵）。無效時回報 `no-target`。
+- 提升：token 與 id 有效、視窗仍存在且通過 `classify` 時，最小化的先走既有 `SC_RESTORE` 的 `SystemCommand::Restore` 路徑，以 `ShowWindow(SW_SHOWNOACTIVATE)` 還原並檢查 `IsIconic`（直接張貼非同步 `SC_RESTORE` 可能啟用視窗，且無法保證在提升前完成），再 `SetWindowPos(w, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)`，並把它設為 Guest 的鍵盤目標（先放開原目標上按住的鍵）。無效時回報 `no-target`。
 - 為什麼不用 `BringWindowToTop`/`SetForegroundWindow`：兩者會啟用視窗或改變前景，在禁用清單內；`SetWindowPos` 加 `SWP_NOACTIVATE` 只改變 z-order。代價是 Host 會看到該視窗被移到上層（尚無專屬虛擬螢幕前的必然結果）。
 
 ### D5 Guest 端按鍵處理
