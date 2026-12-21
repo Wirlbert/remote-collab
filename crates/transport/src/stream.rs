@@ -143,6 +143,41 @@ pub enum AudioNotice {
     Unavailable,
 }
 
+// The track survives pipeline restarts. Keep its next RTP timestamp on the
+// same monotonic timeline, including time with no capture thread running.
+#[derive(Clone, Default)]
+pub(super) struct AudioClock(Arc<tokio::sync::Mutex<Option<Instant>>>);
+
+impl AudioClock {
+    async fn write<F: Future<Output = bool>>(
+        &self,
+        now: Instant,
+        sample: Sample,
+        write: &mut impl FnMut(Sample) -> F,
+    ) -> bool {
+        let mut clock = self.0.lock().await;
+        let next = clock.get_or_insert(now);
+        while now.saturating_duration_since(*next) >= AUDIO_PERIOD {
+            // webrtc-rs advances the packetizer for an empty Opus payload
+            // without sending RTP or burning sequence numbers. Keep each
+            // increment within u32 ticks at 48 kHz, even after a long pause.
+            let gap = (now - *next).min(Duration::from_secs(86_400));
+            if !write(Sample {
+                duration: gap,
+                ..Default::default()
+            })
+            .await
+            {
+                return false;
+            }
+            *next += gap;
+        }
+        // Packetization advances the clock before the network write completes.
+        *next += sample.duration;
+        write(sample).await
+    }
+}
+
 pub struct AudioPipeline {
     stop: Arc<AtomicBool>,
     writer: JoinHandle<()>,
@@ -158,10 +193,15 @@ impl Drop for AudioPipeline {
 impl Host {
     pub fn audio(&self, notices: UnboundedSender<AudioNotice>) -> AudioPipeline {
         let track = self.audio_track.clone();
-        AudioPipeline::spawn(notices, AudioSource::new, move |sample| {
-            let track = track.clone();
-            async move { track.write_sample(&sample).await.is_ok() }
-        })
+        AudioPipeline::spawn(
+            self.audio_clock.clone(),
+            notices,
+            AudioSource::new,
+            move |sample| {
+                let track = track.clone();
+                async move { track.write_sample(&sample).await.is_ok() }
+            },
+        )
     }
 }
 
@@ -180,9 +220,10 @@ impl AudioInput for AudioSource {
 
 impl AudioPipeline {
     fn spawn<S: AudioInput, F: Future<Output = bool> + Send>(
+        clock: AudioClock,
         notices: UnboundedSender<AudioNotice>,
         open: impl FnOnce() -> Result<S> + Send + 'static,
-        write: impl Fn(Sample) -> F + Send + 'static,
+        mut write: impl FnMut(Sample) -> F + Send + 'static,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
@@ -190,7 +231,7 @@ impl AudioPipeline {
         let failure = notices.clone();
         let writer = tokio::spawn(async move {
             while let Some(sample) = rx.recv().await {
-                if !write(sample).await {
+                if !clock.write(Instant::now(), sample, &mut write).await {
                     let _ = failure.send(AudioNotice::Unavailable);
                     break;
                 }
@@ -311,10 +352,72 @@ mod audio_tests {
     }
 
     #[tokio::test]
+    async fn audio_track_clock_survives_toggle_and_ice_restart() {
+        use webrtc::rtp::{
+            codecs::opus::OpusPayloader,
+            packetizer::{Packetizer, new_packetizer},
+            sequence::new_fixed_sequencer,
+        };
+        let clock = AudioClock::default();
+        let mut rtp = new_packetizer(
+            1200,
+            111,
+            1,
+            Box::new(OpusPayloader),
+            Box::new(new_fixed_sequencer(1)),
+            48_000,
+        );
+        let mut samples = Vec::new();
+        let mut packets = Vec::new();
+        let start = Instant::now();
+        let mut now = start;
+        for pause in [0, 3, 5] {
+            now += Duration::from_secs(pause);
+            let pipeline_clock = clock.clone();
+            for _ in 0..3 {
+                let sample = Sample {
+                    duration: AUDIO_PERIOD,
+                    data: vec![1].into(),
+                    ..Default::default()
+                };
+                assert!(
+                    pipeline_clock
+                        .write(now, sample, &mut |s| {
+                            samples.push((s.duration, s.prev_dropped_packets));
+                            let ticks = (s.duration.as_secs_f64() * 48_000.) as u32;
+                            let encoded = rtp.packetize(&s.data, ticks).unwrap();
+                            assert_eq!(encoded.len(), usize::from(!s.data.is_empty()));
+                            packets.extend(encoded);
+                            std::future::ready(true)
+                        })
+                        .await
+                );
+                let elapsed = now - start;
+                let ticks = packets
+                    .last()
+                    .unwrap()
+                    .header
+                    .timestamp
+                    .wrapping_sub(packets[0].header.timestamp);
+                assert!(
+                    Duration::from_secs_f64(ticks as f64 / 48_000.).abs_diff(elapsed)
+                        <= Duration::from_millis(40)
+                );
+                now += AUDIO_PERIOD;
+            }
+        }
+        assert_eq!(packets.len(), 9);
+        assert_eq!(samples.len(), 11);
+        assert_eq!(samples[3], (Duration::from_secs(3), 0));
+        assert_eq!(samples[7], (Duration::from_secs(5), 0));
+    }
+
+    #[tokio::test]
     async fn audio_drop_stops_even_with_blocked_writer() -> Result<()> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let (done, wait) = std::sync::mpsc::channel();
         let pipeline = AudioPipeline::spawn(
+            AudioClock::default(),
             tx,
             move || Ok(Fake(0, Some(done))),
             |_| std::future::pending(),
