@@ -9,7 +9,7 @@
 ## 2. 信令伺服器（Rust 與 Worker）
 
 - [x] 2.1 `services/signaling`（Rust）依 design D2：回 `pong`、發 `resumeToken`（128 bit 亂數 hex）、會話保留與 `session.resume`、保留期屆滿送 `peer.left`、離線期間丟棄 `signal`、`--resume-grace-secs`（預設 60）；驗證：`cargo test -p signaling` 現有測試全過，新增單元測試涵蓋憑證錯誤不改變狀態、恢復後 `signal` 照常轉送、屆滿後另一方收到 `peer.left{disconnected}`
-- [ ] 2.2 一致性測試（`services/signaling/tests/conformance.rs`，同時對 Rust 與 Worker 執行）新增案例：`ping`→`pong`；Guest 斷線 2 秒後以正確憑證恢復，Host 未收到 `peer.left` 且雙方 `signal` 可互傳；錯誤憑證得到 `resume_failed` 且正確憑證之後仍可恢復；保留期屆滿（讀 `SIGNALING_RESUME_GRACE_SECS`，本機伺服器以 2 秒啟動）後 Host 收到 `peer.left{disconnected}`、再恢復得到 `resume_failed`；不送 `ping`/`session.resume` 的舊版流程（配對、轉送、`session.leave`）行為不變；驗證：`cargo test -p signaling --test conformance` 對本機 Rust 伺服器全過
+- [x] 2.2 一致性測試（`services/signaling/tests/conformance.rs`，同時對 Rust 與 Worker 執行）新增案例：`ping`→`pong`；Guest 斷線 2 秒後以正確憑證恢復，Host 未收到 `peer.left` 且雙方 `signal` 可互傳；錯誤憑證得到 `resume_failed` 且正確憑證之後仍可恢復；保留期屆滿（讀 `SIGNALING_RESUME_GRACE_SECS`，本機伺服器以 2 秒啟動）後 Host 收到 `peer.left{disconnected}`、再恢復得到 `resume_failed`；不送 `ping`/`session.resume` 的舊版流程（配對、轉送、`session.leave`）行為不變；驗證：`cargo test -p signaling --test conformance` 對本機 Rust 伺服器全過
 - [ ] 2.3 `services/signaling-worker` 依 design D2：`setWebSocketAutoResponse` 回 `pong`、`sessions` 表新增憑證與 `offline_until` 欄位（含既有資料表的遷移）、`webSocketClose` 改為標記離線、`session.resume`、`schedule()` 納入 `offline_until`、alarm 處理屆滿、`vars.RESUME_GRACE_MS`；驗證：`pnpm -C services/signaling-worker lint && pnpm -C services/signaling-worker test` 新增對應 Vitest 測試（ping 自動回應、恢復成功、憑證錯誤、屆滿通知、休眠後 alarm 仍會屆滿），並以 `wrangler dev` 啟動後設 `SIGNALING_URL` 跑 2.2 的一致性測試全過
 
 ## 3. 傳輸與 Host 串接
