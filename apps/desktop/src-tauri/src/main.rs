@@ -254,6 +254,7 @@ async fn bridge(
                         pipeline=Some(host.desktop(std::env::args().any(|a|a=="--force-software-encoder"),media.clone()));
                     }
                 }
+                Some(Notice::InputSuspend | Notice::InputResume | Notice::RestartIce)=>{}
                 Some(Notice::Close)|None=>break,
             },
             Some(notice)=input_notices.recv(), if worker.is_some()=>{
