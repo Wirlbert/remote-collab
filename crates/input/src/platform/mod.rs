@@ -35,17 +35,35 @@ fn decode_hit(hit: u32) -> Hit {
         HTCLOSE => Hit::Close,
         HTMINBUTTON => Hit::Minimize,
         HTCAPTION => Hit::Caption,
-        HTLEFT..=HTBOTTOMRIGHT | HTMAXBUTTON | HTVSCROLL | HTHSCROLL | HTMENU | HTSYSMENU => {
-            Hit::Unsupported
-        }
-        _ => Hit::Ignore,
+        HTLEFT => Hit::Edge(Edge::Left),
+        HTRIGHT => Hit::Edge(Edge::Right),
+        HTTOP => Hit::Edge(Edge::Top),
+        HTBOTTOM => Hit::Edge(Edge::Bottom),
+        HTTOPLEFT => Hit::Edge(Edge::TopLeft),
+        HTTOPRIGHT => Hit::Edge(Edge::TopRight),
+        HTBOTTOMLEFT => Hit::Edge(Edge::BottomLeft),
+        HTBOTTOMRIGHT => Hit::Edge(Edge::BottomRight),
+        HTMAXBUTTON => Hit::Maximize,
+        HTVSCROLL => Hit::VScroll,
+        HTHSCROLL => Hit::HScroll,
+        HTMENU => Hit::Menu,
+        HTSYSMENU => Hit::SysMenu,
+        HTNOWHERE | 0xffff_ffff | 0xffff_fffe => Hit::Ignore,
+        _ => Hit::Unsupported,
     }
 }
 
 #[test]
-fn scrollbars_and_menus_are_unsupported() {
-    for code in [HTVSCROLL, HTHSCROLL, HTMENU, HTSYSMENU] {
-        assert_eq!(decode_hit(code), Hit::Unsupported);
+fn frame_hits() {
+    for (code, hit) in [
+        (HTVSCROLL, Hit::VScroll),
+        (HTHSCROLL, Hit::HScroll),
+        (HTMENU, Hit::Menu),
+        (HTSYSMENU, Hit::SysMenu),
+        (HTHELP, Hit::Unsupported),
+        (HTBORDER, Hit::Unsupported),
+    ] {
+        assert_eq!(decode_hit(code), hit);
     }
     assert_eq!(decode_hit(HTNOWHERE), Hit::Ignore);
 }
@@ -185,11 +203,12 @@ impl Desktop for WindowsDesktop {
         }
         post(w, msg, flags, packed((client.x, client.y)))
     }
-    fn system_command(&mut self, w: Win, hit: Hit) -> Posted {
-        let command = match hit {
-            Hit::Close => SC_CLOSE,
-            Hit::Minimize => SC_MINIMIZE,
-            _ => return Err(Reason::Nonclient),
+    fn system_command(&mut self, w: Win, command: SystemCommand) -> Posted {
+        let command = match command {
+            SystemCommand::Close => SC_CLOSE,
+            SystemCommand::Minimize => SC_MINIMIZE,
+            SystemCommand::Maximize => SC_MAXIMIZE,
+            SystemCommand::Restore => SC_RESTORE,
         };
         post(w, WM_SYSCOMMAND, command as usize, 0)
     }

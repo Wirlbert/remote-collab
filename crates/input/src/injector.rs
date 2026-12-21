@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod frame;
+use frame::FramePress;
 pub type Win = usize;
 pub type Point = (i32, i32);
 pub type Posted = Result<(), Reason>;
@@ -22,10 +24,34 @@ pub enum Hit {
     Close,
     Minimize,
     Caption,
+    Maximize,
+    Edge(Edge),
+    VScroll,
+    HScroll,
+    Menu,
+    SysMenu,
     Unsupported,
     Ignore,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemCommand {
+    Close,
+    Minimize,
+    Maximize,
+    Restore,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mouse {
     Move,
@@ -35,6 +61,7 @@ pub enum Mouse {
     Wheel(i32, i32),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub origin: Point,
     pub width: i32,
@@ -51,6 +78,19 @@ impl Rect {
 
 pub trait Desktop {
     fn monitor_rect(&self) -> Option<Rect>;
+    fn window_rect(&self, _w: Win) -> Option<Rect> {
+        None
+    }
+    /// Apply without activating or changing z-order.
+    fn set_window_rect(&mut self, _w: Win, _rect: Rect, _move_only: bool) -> Posted {
+        Err(Reason::Nonclient)
+    }
+    fn is_zoomed(&self, _w: Win) -> bool {
+        false
+    }
+    fn caption_height(&self) -> i32 {
+        1
+    }
     fn window_at(&self, p: Point) -> Option<Win>;
     fn root(&self, w: Win) -> Win;
     fn is_window(&self, w: Win) -> bool;
@@ -58,7 +98,7 @@ pub trait Desktop {
     fn hit_test(&self, w: Win, p: Point) -> Hit;
     fn double_click_policy(&self, w: Win) -> Option<(Duration, Point)>;
     fn post_mouse(&mut self, w: Win, p: Point, event: Mouse, held: &[Button]) -> Posted;
-    fn system_command(&mut self, w: Win, hit: Hit) -> Posted;
+    fn system_command(&mut self, w: Win, command: SystemCommand) -> Posted;
     fn post_char(&mut self, w: Win, c: char) -> Posted;
     fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted;
     fn edit_command(&mut self, w: Win, command: Shortcut) -> Posted;
@@ -81,7 +121,8 @@ pub struct Injector<D> {
     buttons: Vec<Button>,
     keys: Vec<Key>,
     last_click: Option<(Win, Button, Point, Instant)>,
-    frame_press: Option<(Win, Button, Hit, Point)>,
+    last_caption: Option<(Win, Point, Instant)>,
+    frame_press: Option<FramePress>,
     position: Option<Point>,
     reports: HashMap<Reason, Instant>,
 }
@@ -98,6 +139,7 @@ impl<D: Desktop> Injector<D> {
             buttons: vec![],
             keys: vec![],
             last_click: None,
+            last_caption: None,
             frame_press: None,
             position: None,
             reports: HashMap::new(),
@@ -202,21 +244,17 @@ impl<D: Desktop> Injector<D> {
         }
         // Wheel messages use screen coordinates even over non-client areas.
         let wheel = matches!(event, Mouse::Wheel(..));
-        if !wheel && let Some((w, button, hit, start)) = self.frame_press {
-            if event == Mouse::Up(button) {
-                self.frame_press = None;
-                if matches!(hit, Hit::Close | Hit::Minimize) && self.desktop.window_at(p) == Some(w)
-                {
-                    self.check(w)?;
-                    if self.desktop.hit_test(w, p) == hit && self.allowed() {
-                        return self.desktop.system_command(self.desktop.root(w), hit);
-                    }
-                }
+        if !wheel && let Some(mut press) = self.frame_press.take() {
+            let up = event == Mouse::Up(press.button);
+            let result = if up || event == Mouse::Move {
+                self.update_frame(&mut press, p, now, up)
+            } else {
+                Ok(())
+            };
+            if !up {
+                self.frame_press = Some(press);
             }
-            if hit == Hit::Caption && (p.0.abs_diff(start.0) > 4 || p.1.abs_diff(start.1) > 4) {
-                return Err(Reason::Nonclient);
-            }
-            return Ok(());
+            return result;
         }
         let w = self
             .capture
@@ -227,10 +265,7 @@ impl<D: Desktop> Injector<D> {
             let hit = self.desktop.hit_test(w, p);
             if hit != Hit::Client {
                 if let Mouse::Down(b) = event {
-                    self.frame_press = Some((w, b, hit, p));
-                    if hit == Hit::Unsupported {
-                        return Err(Reason::Nonclient);
-                    }
+                    return self.begin_frame(w, b, hit, p, now);
                 }
                 return Ok(());
             }
@@ -240,6 +275,7 @@ impl<D: Desktop> Injector<D> {
         }
         match event {
             Mouse::Down(b) => {
+                self.last_caption = None;
                 if self.buttons.contains(&b) {
                     return Ok(());
                 }
@@ -306,6 +342,7 @@ impl<D: Desktop> Injector<D> {
         self.buttons.clear();
         self.last_click = None;
         self.frame_press = None;
+        self.last_caption = None;
         self.release_keys();
     }
     /// Cleanup runs even after the authorization flag has been cleared.

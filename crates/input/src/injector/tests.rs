@@ -7,18 +7,39 @@ struct Fake {
     double: bool,
     mouse: Vec<(Win, Mouse, Vec<Button>)>,
     keys: Vec<(Win, Key, bool)>,
-    commands: Vec<(Win, Hit)>,
+    commands: Vec<(Win, SystemCommand)>,
+    rect: Rect,
+    zoomed: bool,
+    moves: Vec<Rect>,
+    refuses: bool,
 }
 impl Desktop for Fake {
     fn monitor_rect(&self) -> Option<Rect> {
         Some(Rect {
             origin: (0, 0),
-            width: 101,
-            height: 101,
+            width: 1001,
+            height: 1001,
         })
     }
+    fn window_rect(&self, _: Win) -> Option<Rect> {
+        Some(self.rect)
+    }
+    fn set_window_rect(&mut self, w: Win, r: Rect, _: bool) -> Posted {
+        assert_eq!(w, 3);
+        self.moves.push(r);
+        if !self.refuses {
+            self.rect = r;
+        }
+        Ok(())
+    }
+    fn is_zoomed(&self, _: Win) -> bool {
+        self.zoomed
+    }
+    fn caption_height(&self) -> i32 {
+        24
+    }
     fn window_at(&self, p: Point) -> Option<Win> {
-        Some(if p.0 < 50 { 1 } else { 2 })
+        Some(if p.0 < 500 { 1 } else { 2 })
     }
     fn root(&self, _: Win) -> Win {
         3
@@ -40,7 +61,7 @@ impl Desktop for Fake {
         self.mouse.push((w, event, held.to_vec()));
         Ok(())
     }
-    fn system_command(&mut self, w: Win, h: Hit) -> Posted {
+    fn system_command(&mut self, w: Win, h: SystemCommand) -> Posted {
         self.commands.push((w, h));
         Ok(())
     }
@@ -65,6 +86,14 @@ fn fixture() -> Injector<Fake> {
             mouse: vec![],
             keys: vec![],
             commands: vec![],
+            rect: Rect {
+                origin: (100, 100),
+                width: 400,
+                height: 300,
+            },
+            zoomed: false,
+            moves: vec![],
+            refuses: false,
         },
         Policy {
             block_own_process: true,
@@ -164,8 +193,8 @@ fn drag_keys_and_revoke() {
 fn double_click_conditions() {
     let now = Instant::now();
     for (x, elapsed, style, double) in [
-        (0.04, 500, true, true),
-        (0.05, 500, true, false),
+        (0.004, 500, true, true),
+        (0.005, 500, true, false),
         (0., 501, true, false),
         (0., 0, false, false),
         (1., 0, true, false),
@@ -179,7 +208,7 @@ fn double_click_conditions() {
     }
 }
 #[test]
-fn scrollbar_click_reports_nonclient_without_posting_mouse_messages() {
+fn unsupported_frame_click_reports_nonclient_without_posting_mouse_messages() {
     let mut i = fixture();
     i.desktop.hit = Hit::Unsupported;
     let now = Instant::now();
@@ -191,30 +220,112 @@ fn scrollbar_click_reports_nonclient_without_posting_mouse_messages() {
 #[test]
 fn frame_actions() {
     let now = Instant::now();
-    for hit in [Hit::Close, Hit::Minimize] {
+    for (hit, cmd, zoomed) in [
+        (Hit::Close, SystemCommand::Close, false),
+        (Hit::Minimize, SystemCommand::Minimize, false),
+        (Hit::Maximize, SystemCommand::Maximize, false),
+        (Hit::Maximize, SystemCommand::Restore, true),
+    ] {
         let mut i = fixture();
         i.desktop.hit = hit;
+        i.desktop.zoomed = zoomed;
         i.inject(button(0., true), now);
         assert!(i.desktop.commands.is_empty());
         i.inject(button(0., false), now);
-        assert_eq!(i.desktop.commands, [(3, hit)]);
+        assert_eq!(i.desktop.commands, [(3, cmd)]);
         assert!(i.desktop.mouse.is_empty());
     }
+}
+fn frame_button(x: f64, y: f64, down: bool) -> Input {
+    Input::Button {
+        x,
+        y,
+        button: Left,
+        down,
+    }
+}
+#[test]
+fn caption_throttles_and_flushes_last_position() {
     let mut i = fixture();
+    let t = Instant::now();
     i.desktop.hit = Hit::Caption;
-    assert_eq!(i.inject(button(0., true), now), None);
-    assert_eq!(i.inject(Input::Move { x: 0.04, y: 0. }, now), None);
+    i.inject(button(0., true), t);
+    for n in 1..4 {
+        i.inject(
+            Input::Move {
+                x: 0.01 * n as f64,
+                y: 0.,
+            },
+            t + Duration::from_millis(n),
+        );
+    }
+    assert_eq!(i.desktop.moves.len(), 1);
+    i.inject(frame_button(0.2, 0.2, false), t + Duration::from_millis(5));
+    assert_eq!(i.desktop.moves.len(), 2);
+    assert_eq!(i.desktop.rect.origin, (300, 300));
+}
+#[test]
+fn resize_anchors_opposite_corner_and_caption_stays_reachable() {
+    let mut i = fixture();
+    let t = Instant::now();
+    i.desktop.hit = Hit::Edge(Edge::TopLeft);
+    i.inject(button(0., true), t);
+    i.inject(frame_button(0.1, 0.1, false), t);
     assert_eq!(
-        i.inject(Input::Move { x: 0.05, y: 0. }, now),
+        i.desktop.rect,
+        Rect {
+            origin: (200, 200),
+            width: 300,
+            height: 200
+        }
+    );
+    i.desktop.hit = Hit::Caption;
+    i.inject(frame_button(0., 0.3, true), t);
+    i.inject(button(1., false), t);
+    assert_eq!(i.desktop.rect.origin, (961, 0));
+}
+#[test]
+fn zoomed_or_revoked_drag_does_nothing() {
+    for zoomed in [true, false] {
+        let mut i = fixture();
+        let t = Instant::now();
+        i.desktop.hit = Hit::Caption;
+        i.desktop.zoomed = zoomed;
+        i.inject(button(0., true), t);
+        if !zoomed {
+            i.revoke();
+        }
+        i.inject(button(0.2, false), t);
+        assert!(i.desktop.moves.is_empty());
+    }
+}
+#[test]
+fn double_caption_toggles_without_dragging() {
+    let mut i = fixture();
+    let t = Instant::now();
+    i.desktop.hit = Hit::Caption;
+    for down in [true, false, true] {
+        i.inject(button(0., down), t);
+    }
+    i.inject(button(0.2, false), t);
+    assert_eq!(i.desktop.commands, [(3, SystemCommand::Maximize)]);
+    assert!(i.desktop.moves.is_empty());
+}
+#[test]
+fn refused_drag_reports_only_once() {
+    let mut i = fixture();
+    let t = Instant::now();
+    i.desktop.hit = Hit::Caption;
+    i.desktop.refuses = true;
+    i.inject(button(0., true), t);
+    assert_eq!(
+        i.inject(Input::Move { x: 0.2, y: 0. }, t),
         Some(Reason::Nonclient)
     );
-    i.inject(button(0.05, false), now);
-    i.desktop.hit = Hit::Unsupported;
     assert_eq!(
-        i.inject(button(0., true), now + Duration::from_secs(3)),
-        Some(Reason::Nonclient)
+        i.inject(button(0.3, false), t + Duration::from_secs(4)),
+        None
     );
-    assert!(i.desktop.mouse.is_empty());
 }
 #[test]
 fn denied_targets_are_throttled_independently() {
