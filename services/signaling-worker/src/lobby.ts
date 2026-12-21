@@ -3,6 +3,21 @@ import { encode, error, readMessage, type Message } from "./protocol";
 
 type Pending = { request_id: string; host: string; guest: string; code: string; deadline: number };
 
+type Session = {
+  session_id: string; host: string; guest: string;
+  host_token: string | null; guest_token: string | null;
+  host_offline_until: number | null; guest_offline_until: number | null;
+};
+
+function token() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function matches(secret: string | null, supplied: Uint8Array) {
+  return secret !== null && supplied.length === 32
+    && crypto.subtle.timingSafeEqual(new TextEncoder().encode(secret), supplied);
+}
+
 type Peer = {
   peerId: string;
   ip: string;
@@ -20,6 +35,9 @@ export class Lobby extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(
+      encode({ type: "ping" }), encode({ type: "pong" }),
+    ));
     this.sql = ctx.storage.sql;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS codes(
@@ -39,6 +57,14 @@ export class Lobby extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS expiry ON codes(expires_at);
       CREATE INDEX IF NOT EXISTS timeout ON requests(deadline);
     `);
+    // Upgrade v1 tables in place. Existing sessions have no resume credentials.
+    const columns = new Set(this.sql.exec<{ name: string }>("PRAGMA table_info(sessions)").toArray().map(c => c.name));
+    for (const role of ["host", "guest"]) {
+      for (const [suffix, type] of [["token", "TEXT"], ["offline_until", "INTEGER"]]) {
+        const name = `${role}_${suffix}`;
+        if (!columns.has(name)) this.sql.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
+      }
+    }
   }
 
   fetch(request: Request): Response {
@@ -166,15 +192,45 @@ export class Lobby extends DurableObject<Env> {
       "DELETE FROM codes WHERE code = ? RETURNING host_name", request.code,
     ).one();
     const sessionId = crypto.randomUUID();
-    this.sql.exec("INSERT INTO sessions(session_id,host,guest) VALUES(?,?,?)",
-      sessionId, host.peerId, request.guest);
+    const hostToken = token(), guestToken = token();
+    this.sql.exec("INSERT INTO sessions(session_id,host,guest,host_token,guest_token) VALUES(?,?,?,?,?)",
+      sessionId, host.peerId, request.guest, hostToken, guestToken);
     ws.serializeAttachment({ ...host, code: undefined, sessionId } satisfies Peer);
     guestSocket.serializeAttachment({ ...peer(guestSocket), code: undefined, sessionId } satisfies Peer);
-    this.send(request.guest, { type: "join.accepted", sessionId, hostName });
-    this.send(host.peerId, { type: "session.started", sessionId });
+    this.send(request.guest, { type: "join.accepted", sessionId, hostName, resumeToken: guestToken });
+    this.send(host.peerId, { type: "session.started", sessionId, resumeToken: hostToken });
+  }
+
+  private resume(ws: WebSocket, sessionId: string, resumeToken: string, now: number) {
+    const sender = peer(ws);
+    const session = this.sql.exec<Session>("SELECT * FROM sessions WHERE session_id = ?", sessionId).toArray()[0];
+    if (sender.role === "idle" && session) {
+      const supplied = new TextEncoder().encode(resumeToken);
+      const valid = { host: matches(session.host_token, supplied), guest: matches(session.guest_token, supplied) };
+      for (const role of ["host", "guest"] as const) {
+        const deadline = session[`${role}_offline_until`];
+        if (valid[role] && deadline !== null && deadline > now) {
+          this.sql.exec(`UPDATE sessions SET ${role} = ?, ${role}_offline_until = NULL WHERE session_id = ?`,
+            sender.peerId, sessionId);
+          ws.serializeAttachment({ ...sender, role, sessionId } satisfies Peer);
+          return this.send(sender.peerId, { type: "session.resumed", sessionId });
+        }
+      }
+    }
+    this.send(sender.peerId, error("resume_failed"));
   }
 
   private expire(now: number) {
+    const lost = this.sql.exec<Session>(
+      "DELETE FROM sessions WHERE host_offline_until <= ? OR guest_offline_until <= ? RETURNING *", now, now,
+    ).toArray();
+    for (const session of lost) {
+      for (const role of ["host", "guest"] as const) {
+        if (session[`${role}_offline_until`] !== null) continue;
+        this.resetPeer(session[role]);
+        this.send(session[role], { type: "peer.left", sessionId: session.session_id, reason: "disconnected" });
+      }
+    }
     this.sql.exec("DELETE FROM ip_failures WHERE at <= ?", now - 60_000);
     const expired = this.sql.exec<{ host: string }>(
       "DELETE FROM codes WHERE expires_at <= ? RETURNING host", now,
@@ -194,6 +250,8 @@ export class Lobby extends DurableObject<Env> {
     const { next } = this.sql.exec<{ next: number | null }>(
       `SELECT min(t) AS next FROM (
         SELECT min(expires_at) AS t FROM codes
+        UNION ALL SELECT min(host_offline_until) FROM sessions
+        UNION ALL SELECT min(guest_offline_until) FROM sessions
         UNION ALL SELECT min(deadline) FROM requests
         UNION ALL SELECT min(at) + 60000 FROM ip_failures
       )`,
@@ -224,8 +282,14 @@ export class Lobby extends DurableObject<Env> {
   }
 
   webSocketClose(ws: WebSocket) {
-    const { peerId, sessionId } = peer(ws);
-    if (sessionId) this.leave(peerId, sessionId, "disconnected");
+    const { peerId, sessionId, role } = peer(ws);
+    if (sessionId && (role === "host" || role === "guest")) {
+      this.sql.exec(
+        `UPDATE sessions SET ${role}_offline_until = ?
+         WHERE session_id = ? AND ${role} = ? AND ${role}_offline_until IS NULL`,
+        Date.now() + Number(this.env.RESUME_GRACE_MS), sessionId, peerId,
+      );
+    }
     this.sql.exec("DELETE FROM codes WHERE host = ?", peerId);
     this.cancelRequests(peerId);
     const cancelled = this.sql.exec<Pending>(
@@ -245,6 +309,7 @@ export class Lobby extends DurableObject<Env> {
     if (ws.readyState !== WebSocket.OPEN) return;
     const message = readMessage(ws, data);
     if (!message) return;
+    if (message.type === "ping") return ws.send(encode({ type: "pong" }));
     const now = Date.now();
     this.expire(now);
     const sender = peer(ws);
@@ -254,6 +319,8 @@ export class Lobby extends DurableObject<Env> {
       this.join(ws, message.code, message.deviceName, now);
     } else if (message.type === "host.decision") {
       this.decide(ws, message.requestId, message.accept, now);
+    } else if (message.type === "session.resume") {
+      this.resume(ws, message.sessionId, message.resumeToken, now);
     } else if (message.type === "signal") {
       const { sessionId, payload } = message;
       const other = this.sessionPeer(sender.peerId, sessionId);

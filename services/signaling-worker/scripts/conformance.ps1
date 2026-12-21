@@ -1,6 +1,7 @@
 #requires -Version 7.2
 $ErrorActionPreference = 'Stop'
 $worker = Split-Path -Parent $PSScriptRoot
+$previousGrace = $env:SIGNALING_RESUME_GRACE_SECS
 $previousUrl = $env:SIGNALING_URL
 $server = $null
 $state = ".wrangler/conformance-$([guid]::NewGuid())"
@@ -13,7 +14,7 @@ try {
     $server = Start-Job -WorkingDirectory $worker -ArgumentList $state -ScriptBlock {
         param($storage)
         $env:WRANGLER_REGISTRY_PATH = Join-Path $PWD "$storage/registry"
-        pnpm exec wrangler dev --port 8787 --ip 127.0.0.1 --local --persist-to $storage --show-interactive-dev-session=false 2>&1 | ForEach-Object { $_.ToString() }
+        pnpm exec wrangler dev --var RESUME_GRACE_MS:5000 --port 8787 --ip 127.0.0.1 --local --persist-to $storage --show-interactive-dev-session=false 2>&1 | ForEach-Object { $_.ToString() }
     }
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
@@ -30,12 +31,14 @@ try {
         Start-Sleep -Milliseconds 200
     }
     $env:SIGNALING_URL = 'ws://127.0.0.1:8787/ws'
-    cargo test -p signaling --test conformance
+    $env:SIGNALING_RESUME_GRACE_SECS = "5"
+    cargo test -p signaling --test conformance -- --test-threads=1
     if ($LASTEXITCODE) { throw "Conformance tests failed with code $LASTEXITCODE" }
 } catch {
     if ($server) { Receive-Job $server }
     throw
 } finally {
+    $env:SIGNALING_RESUME_GRACE_SECS = $previousGrace
     $env:SIGNALING_URL = $previousUrl
     Pop-Location
     if ($server) {

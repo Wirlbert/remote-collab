@@ -3,6 +3,7 @@ const errors = {
   code_expired: "CodeExpired",
   code_locked: "CodeLocked",
   unsupported_version: "UnsupportedVersion",
+  resume_failed: "ResumeFailed",
   bad_request: "BadRequest",
 };
 export type ErrorCode = keyof typeof errors;
@@ -12,6 +13,10 @@ type Payload =
   | { kind: "candidate"; candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null };
 
 export type Message =
+  | { type: "ping" }
+  | { type: "pong" }
+  | { type: "session.resume"; sessionId: string; resumeToken: string }
+  | { type: "session.resumed"; sessionId: string }
   | { type: "host.register"; deviceName: string }
   | { type: "host.registered"; code: string; expiresAt: number }
   | { type: "guest.join"; code: string; deviceName: string }
@@ -19,8 +24,8 @@ export type Message =
   | { type: "join.request"; requestId: string; guestName: string }
   | { type: "join.cancelled"; requestId: string }
   | { type: "host.decision"; requestId: string; accept: boolean }
-  | { type: "join.accepted"; sessionId: string; hostName: string }
-  | { type: "session.started"; sessionId: string }
+  | { type: "join.accepted"; sessionId: string; hostName: string; resumeToken?: string }
+  | { type: "session.started"; sessionId: string; resumeToken?: string }
   | { type: "join.rejected"; reason: "timeout" | "rejected" }
   | { type: "signal"; sessionId: string; payload: Payload }
   | { type: "session.leave"; sessionId: string }
@@ -49,12 +54,18 @@ function isMessage(m: Record<string, unknown>): m is Message {
     case "host.register": return typeof m.deviceName === "string";
     case "host.registered": return typeof m.code === "string" && Number.isSafeInteger(m.expiresAt);
     case "guest.join": return typeof m.code === "string" && typeof m.deviceName === "string";
+    case "ping":
+    case "pong":
     case "join.pending": return true;
     case "join.request": return uuid(m.requestId) && typeof m.guestName === "string";
     case "join.cancelled": return uuid(m.requestId);
     case "host.decision": return uuid(m.requestId) && typeof m.accept === "boolean";
-    case "join.accepted": return uuid(m.sessionId) && typeof m.hostName === "string";
+    case "session.resume": return uuid(m.sessionId) && typeof m.resumeToken === "string";
+    case "join.accepted":
     case "session.started":
+      return uuid(m.sessionId) && (m.type === "session.started" || typeof m.hostName === "string")
+        && (m.resumeToken == null || typeof m.resumeToken === "string");
+    case "session.resumed":
     case "session.leave": return uuid(m.sessionId);
     case "join.rejected": return m.reason === "timeout" || m.reason === "rejected";
     case "signal": return uuid(m.sessionId) && isPayload(m.payload);
