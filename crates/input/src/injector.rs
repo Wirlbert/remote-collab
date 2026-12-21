@@ -77,7 +77,7 @@ pub struct Rect {
     pub height: i32,
 }
 impl Rect {
-    fn point(&self, x: f64, y: f64) -> Point {
+    pub(crate) fn point(&self, x: f64, y: f64) -> Point {
         (
             self.origin.0 + (x * f64::from(self.width - 1)).round() as i32,
             self.origin.1 + (y * f64::from(self.height - 1)).round() as i32,

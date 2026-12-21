@@ -23,8 +23,31 @@ use windows::Win32::{
 mod classify;
 mod keyboard;
 mod menu;
+mod overlay;
 mod scroll;
 mod window_list;
+pub use overlay::spawn_peer_cursor;
+
+fn primary_rect() -> Option<Rect> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: info is initialized with the documented size and writable for the call.
+    unsafe {
+        let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        if !GetMonitorInfoW(screen, &mut info).as_bool() {
+            return None;
+        }
+    }
+    let r = info.rcMonitor;
+    Some(Rect {
+        origin: (r.left, r.top),
+        width: r.right - r.left,
+        height: r.bottom - r.top,
+    })
+}
+
 pub struct WindowsDesktop {
     targets: classify::Targets,
     automation: Option<scroll::Automation>,
@@ -192,23 +215,7 @@ impl Desktop for WindowsDesktop {
         .map_err(|_| Reason::NoTarget)
     }
     fn monitor_rect(&self) -> Option<Rect> {
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: info is initialized with the documented size and writable for the call.
-        unsafe {
-            let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
-            if !GetMonitorInfoW(screen, &mut info).as_bool() {
-                return None;
-            }
-        }
-        let r = info.rcMonitor;
-        Some(Rect {
-            origin: (r.left, r.top),
-            width: r.right - r.left,
-            height: r.bottom - r.top,
-        })
+        primary_rect()
     }
     fn window_rect(&self, w: Win) -> Option<Rect> {
         let mut r = RECT::default();
