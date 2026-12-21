@@ -53,9 +53,21 @@ pub enum Shortcut {
     Undo,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Cursor {
+    Position { x: f64, y: f64 },
+    Hidden { hidden: bool },
+}
+
+impl Cursor {
+    pub const HIDDEN: Self = Self::Hidden { hidden: true };
+}
+
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Input {
+    Presence(Cursor),
     Move {
         x: f64,
         y: f64,
@@ -124,6 +136,8 @@ pub struct WindowItem {
 #[derive(Debug, Serialize)]
 #[serde(tag = "t")]
 pub enum Notice {
+    #[serde(rename = "cursor")]
+    Cursor(Cursor),
     #[serde(rename = "windows")]
     Windows { token: u32, items: Vec<WindowItem> },
     #[serde(rename = "combo.unverified")]
@@ -183,6 +197,15 @@ pub fn parse(message: &str) -> Result<Input, Reject> {
         return Err(Reject::Version);
     }
     match value["t"].as_str() {
+        Some("presence") => {
+            // Check field presence before deserialization so even null or false
+            // cannot be combined with coordinates.
+            match (value.get("x"), value.get("y"), value.get("hidden")) {
+                (Some(_), Some(_), None) => {}
+                (None, None, Some(serde_json::Value::Bool(true))) => {}
+                _ => return Err(Reject::Invalid),
+            }
+        }
         Some("key") => {
             serde_json::from_value::<Key>(value["code"].clone()).map_err(|_| Reject::Code)?;
         }
@@ -202,7 +225,10 @@ pub fn parse(message: &str) -> Result<Input, Reject> {
             alt: false,
             ..
         } => Err(Reject::Code),
-        Input::Move { x, y } | Input::Button { x, y, .. } | Input::Wheel { x, y, .. }
+        Input::Presence(Cursor::Position { x, y })
+        | Input::Move { x, y }
+        | Input::Button { x, y, .. }
+        | Input::Wheel { x, y, .. }
             if !(0.0..=1.0).contains(x) || !(0.0..=1.0).contains(y) =>
         {
             Err(Reject::Coordinates)
@@ -262,6 +288,42 @@ impl Receiver {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn presence_and_cursor_wire_forms() {
+        for (cursor, wire) in [
+            (
+                Cursor::Position { x: 0.42, y: 0.31 },
+                json!({"t":"cursor","x":0.42,"y":0.31}),
+            ),
+            (Cursor::HIDDEN, json!({"t":"cursor","hidden":true})),
+        ] {
+            assert_eq!(serde_json::to_value(Notice::Cursor(cursor)).unwrap(), wire);
+            let mut message = wire;
+            message["v"] = json!(1);
+            message["t"] = json!("presence");
+            assert_eq!(parse(&message.to_string()), Ok(Input::Presence(cursor)));
+        }
+        for mut fields in [
+            json!({}),
+            json!({"hidden":false}),
+            json!({"x":0}),
+            json!({"x":0,"y":1,"hidden":true}),
+            json!({"x":0,"y":1,"hidden":null}),
+            json!({"x":null,"hidden":true}),
+            json!({"x":0,"y":"1"}),
+        ] {
+            fields["v"] = json!(1);
+            fields["t"] = json!("presence");
+            assert_eq!(parse(&fields.to_string()), Err(Reject::Invalid));
+        }
+        for (x, y) in [(-0.01, 0.), (0., 1.01)] {
+            assert_eq!(
+                parse(&json!({"v":1,"t":"presence","x":x,"y":y}).to_string()),
+                Err(Reject::Coordinates)
+            );
+        }
+    }
 
     #[test]
     fn combo_requires_a_known_code_and_ctrl_or_alt() {

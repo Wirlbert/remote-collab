@@ -218,6 +218,7 @@ impl<D: Desktop> Injector<D> {
     }
     fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
         match input {
+            Input::Presence(_) => Ok(()),
             Input::Windows => self.list_windows(),
             Input::WindowRaise { token, id } => self.raise_window(token, id),
             Input::Menu { token, id } => self.select_menu(token, id),

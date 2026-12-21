@@ -2,7 +2,7 @@
 
 ## 1. 協定與擷取
 
-- [ ] 1.1 `crates/input/src/protocol.rs` 依 design D2、D5：新增 `Input::Presence`（座標或 `hidden`）與 `Notice::Cursor`；驗證：`cargo test -p input protocol::` 新增測試：合法的座標與 `hidden` 樣本、同時帶座標和 `hidden` 被拒、座標超出 0–1 被拒、`cursor` 通知兩種格式的序列化
+- [x] 1.1 `crates/input/src/protocol.rs` 依 design D2、D5：新增 `Input::Presence`（座標或 `hidden`）與 `Notice::Cursor`；驗證：`cargo test -p input protocol::` 新增測試：合法的座標與 `hidden` 樣本、同時帶座標和 `hidden` 被拒、座標超出 0–1 被拒、`cursor` 通知兩種格式的序列化
 - [ ] 1.2 `crates/capture` 依 design D1：WGC 關閉游標擷取、DXGI 移除游標合成；驗證：`cargo test -p capture` 通過；`cargo run -p capture --example grab -- --source wgc` 與 `--source dxgi` 各存一張 PNG，在游標所在位置（範例另印出 `GetCursorPos` 座標）周圍 32×32 像素與前一版不同、沒有游標圖示（以範例輸出的像素比對或人工檢視截圖記錄在 commit 訊息）
 
 ## 2. Host 端
