@@ -57,6 +57,26 @@ test.each([[0, 100], [1, 3], [2, 1]])("wheel mode %s", (deltaMode, distance) => 
   controller.abort()
 })
 
+test("hiding the document immediately hides viewer presence and cancels pending movement", () => {
+  vi.useFakeTimers()
+  const video = surface(), send = vi.fn(), controller = new AbortController()
+  capturePointer(video, send, controller.signal, () => false)
+  video.dispatchEvent(point("pointermove"))
+  vi.advanceTimersByTime(20)
+  video.dispatchEvent(point("pointermove", 210))
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true)
+  try {
+    document.dispatchEvent(new Event("visibilitychange"))
+    expect(send).toHaveBeenNthCalledWith(2, { t: "presence", hidden: true })
+    window.dispatchEvent(new Event("blur"))
+    vi.advanceTimersByTime(20)
+    expect(send).toHaveBeenCalledTimes(2)
+  } finally {
+    hidden.mockRestore()
+    controller.abort()
+  }
+})
+
 test("captured drag follows the image edge in the letterbox and hides only after release", () => {
   vi.useFakeTimers()
   const video = surface(), send = vi.fn(), controller = new AbortController()
