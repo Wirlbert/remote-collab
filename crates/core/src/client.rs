@@ -222,6 +222,15 @@ pub async fn run(
         }
         let old = state.clone();
         (state, effects) = session::step(state, event);
+        if matches!(
+            state,
+            State::Connected {
+                signaling: Signaling::Unavailable,
+                ..
+            }
+        ) {
+            socket = None;
+        }
         if !online
             && matches!(
                 state,
@@ -379,6 +388,32 @@ mod tests {
                 }
             );
         }
+    }
+    #[tokio::test]
+    async fn bad_request_does_not_shorten_or_restart_recovery() {
+        let (mut client, mut ws) = TestSession::start().await;
+        client.commands.send(Event::IceDisconnected).unwrap();
+        client.expect(Signaling::Online).await;
+        assert_eq!(client.notices.recv().await, Some(Notice::InputSuspend));
+        advance(3).await;
+        reply(
+            &mut ws,
+            Message::Error {
+                code: ErrorCode::BadRequest,
+                message: String::new(),
+            },
+        )
+        .await;
+        client.expect(Signaling::Unavailable).await;
+        advance(26).await;
+        assert!(client.notices.try_recv().is_err());
+        advance(1).await;
+        assert_eq!(
+            client.notices.recv().await,
+            Some(Notice::State(State::Ended {
+                reason: EndReason::NetworkLost
+            }))
+        );
     }
     #[tokio::test]
     async fn rejected_resume_preserves_peer() {

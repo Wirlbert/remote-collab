@@ -202,10 +202,16 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             },
             ResumeFailed,
         ) => end(&state, R::NetworkLost),
-        (Connected { peer, .. }, ResumeFailed) => (
+        // A rejected restart after server-side expiry must not reset the P2P deadline.
+        (
+            Connected {
+                peer, interrupted, ..
+            },
+            ResumeFailed | Remote(M::Error { .. }),
+        ) => (
             Connected {
                 peer: peer.clone(),
-                interrupted: false,
+                interrupted: *interrupted,
                 signaling: Signaling::Unavailable,
             },
             vec![],
@@ -730,6 +736,60 @@ mod tests {
     fn peer_signal_loss_does_not_end_healthy_ice() {
         let s = connected(false);
         assert_eq!(step(s.clone(), disconnected()), (s, vec![]));
+    }
+    fn bad_request() -> Event {
+        Remote(M::Error {
+            code: ErrorCode::BadRequest,
+            message: String::new(),
+        })
+    }
+    #[test]
+    fn bad_request_preserves_connected_peer() {
+        for host in [true, false] {
+            let s = connected(host);
+            let peer = s.peer().unwrap().clone();
+            assert_eq!(
+                step(s, bad_request()),
+                (
+                    Connected {
+                        peer,
+                        interrupted: false,
+                        signaling: Signaling::Unavailable,
+                    },
+                    vec![]
+                )
+            );
+        }
+        assert_eq!(
+            step(connecting(true), bad_request()).0,
+            Ended {
+                reason: R::SignalingUnreachable
+            }
+        );
+    }
+    #[test]
+    fn rejected_restart_after_peer_expiry_waits_for_recovery() {
+        let (s, _) = step(connected(true), disconnected());
+        let (s, fx) = step(s, IceDisconnected);
+        assert!(fx.contains(&Effect::Arm(Timer::Recovery)));
+        let (s, fx) = step(s, Elapsed(Timer::IceRestart));
+        assert!(fx.contains(&Effect::RestartIce));
+        let (s, fx) = step(s, bad_request());
+        assert!(fx.is_empty());
+        assert!(matches!(
+            s,
+            Connected {
+                interrupted: true,
+                signaling: Signaling::Unavailable,
+                ..
+            }
+        ));
+        assert_eq!(
+            step(s, Elapsed(Timer::Recovery)).0,
+            Ended {
+                reason: R::NetworkLost
+            }
+        );
     }
     #[test]
     fn peer_signal_loss_during_interruption_ends() {

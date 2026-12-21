@@ -68,6 +68,7 @@
 | `Connected`（沒有憑證） | `Unreachable` | `signaling: Unavailable`，會話繼續 |
 | `Connected` | `Resumed` | `signaling: Online`，effect `FlushQueued` |
 | `Connected` | `ResumeFailed` | `signaling: Unavailable`，會話繼續；若 `interrupted` 則立即 `end(NetworkLost)` |
+| `Connected` | `Remote(Error)`（例如伺服器刪除會話後拒絕 ICE restart） | `signaling: Unavailable`，關閉信令連線，保留 P2P 狀態與原有的恢復期限 |
 | `Connected { interrupted: false }` | `IceDisconnected` 或 `IceFailed` | `interrupted: true`，Arm `Recovery`；Host 另 Arm `IceRestart(3s)`；effect `InputSuspend` |
 | `Connected { interrupted: true }` | `IceFailed` | 不變（不再立即結束） |
 | `Connected { interrupted: true }` | `IceConnected` | `interrupted: false`，Cancel `Recovery`、`IceRestart`；effect `InputResume` |
