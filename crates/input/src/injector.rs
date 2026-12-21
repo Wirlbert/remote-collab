@@ -8,6 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod combo;
+pub use combo::Combo;
 mod frame;
 mod menu;
 use menu::Snapshot;
@@ -104,6 +106,12 @@ pub trait Desktop {
     fn system_command(&mut self, w: Win, command: SystemCommand) -> Posted;
     fn post_char(&mut self, w: Win, c: char) -> Posted;
     fn post_key(&mut self, w: Win, key: Key, down: bool) -> Posted;
+    fn accelerators(&self, _root: Win) -> Vec<MenuItem> {
+        vec![]
+    }
+    fn post_combo(&mut self, _w: Win, _combo: &Combo) -> Posted {
+        Err(Reason::NoTarget)
+    }
     fn edit_command(&mut self, w: Win, command: Shortcut) -> Posted;
 }
 
@@ -131,6 +139,8 @@ pub struct Injector<D> {
     scroll: Option<ScrollPress>,
     frame_press: Option<FramePress>,
     position: Option<Point>,
+    accelerators: combo::Cache,
+    feedback: Option<crate::protocol::Notice>,
     reports: HashMap<Reason, Instant>,
 }
 
@@ -153,6 +163,8 @@ impl<D: Desktop> Injector<D> {
             scroll: None,
             frame_press: None,
             position: None,
+            accelerators: Default::default(),
+            feedback: None,
             reports: HashMap::new(),
         }
     }
@@ -202,9 +214,7 @@ impl<D: Desktop> Injector<D> {
     }
     fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
         match input {
-            Input::Combo { .. } | Input::Windows | Input::WindowRaise { .. } => {
-                Err(Reason::NoTarget)
-            }
+            Input::Windows | Input::WindowRaise { .. } => Err(Reason::NoTarget),
             Input::Menu { token, id } => self.select_menu(token, id),
             Input::Release => {
                 self.release();
@@ -246,6 +256,21 @@ impl<D: Desktop> Injector<D> {
                         }
                         Ok(())
                     }
+                    Input::Combo {
+                        code,
+                        ctrl,
+                        alt,
+                        shift,
+                    } => self.combo(
+                        w,
+                        Combo {
+                            code,
+                            ctrl,
+                            alt,
+                            shift,
+                        },
+                        now,
+                    ),
                     Input::Shortcut { name } => self.desktop.edit_command(w, name),
                     _ => unreachable!(),
                 }
@@ -362,7 +387,12 @@ impl<D: Desktop> Injector<D> {
         }
         self.keys.clear();
     }
+    pub fn take_feedback(&mut self) -> Option<crate::protocol::Notice> {
+        self.feedback.take()
+    }
     fn release(&mut self) {
+        self.feedback = None;
+        self.accelerators.clear();
         if let (Some(w), Some(p)) = (self.capture.take(), self.position.take())
             && self.check(w).is_ok()
         {

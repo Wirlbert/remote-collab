@@ -1,6 +1,7 @@
 use super::*;
 use Button::Left;
 struct Fake {
+    combos: Vec<(Win, Combo)>,
     hit: Hit,
     menu_items: Vec<MenuItem>,
     selected: Vec<(Win, bool, u32)>,
@@ -114,6 +115,14 @@ impl Desktop for Fake {
         self.keys.push((w, k, down));
         Ok(())
     }
+    fn accelerators(&self, root: Win) -> Vec<MenuItem> {
+        assert_eq!(root, 3);
+        self.menu_items.clone()
+    }
+    fn post_combo(&mut self, w: Win, c: &Combo) -> Posted {
+        self.combos.push((w, c.clone()));
+        Ok(())
+    }
     fn edit_command(&mut self, _: Win, _: Shortcut) -> Posted {
         Ok(())
     }
@@ -121,6 +130,7 @@ impl Desktop for Fake {
 fn fixture() -> Injector<Fake> {
     Injector::new(
         Fake {
+            combos: vec![],
             hit: Hit::Client,
             menu_items: vec![],
             selected: vec![],
@@ -605,4 +615,54 @@ fn system_menu_executes_once_and_empty_menu_reports() {
     i.desktop.menu_items.clear();
     i.inject(button(0., true), now);
     assert_eq!(i.inject(button(0., false), now), Some(Reason::Menu));
+}
+
+fn combo(code: &str, alt: bool) -> Input {
+    Input::Combo {
+        code: code.into(),
+        ctrl: !alt,
+        alt,
+        shift: false,
+    }
+}
+#[test]
+fn combo_routes_to_root_then_falls_back_to_child_after_cache_expiry() {
+    let mut i = fixture();
+    let now = Instant::now();
+    assert_eq!(i.inject(combo("KeyS", false), now), Some(Reason::NoTarget));
+    i.keyboard = Some(1);
+    let save = |enabled| MenuItem::Command {
+        label: "儲存\tCtrl+S".into(),
+        id: 100,
+        enabled,
+        checked: false,
+    };
+    i.desktop.menu_items = vec![save(true)];
+    i.inject(combo("F4", true), now);
+    assert_eq!(i.desktop.commands, [(3, SystemCommand::Close)]);
+    i.inject(combo("Space", true), now);
+    let menu = i.take_menu().unwrap();
+    assert_eq!((menu.x, menu.y), (0.1, 0.1));
+    i.inject(combo("KeyS", false), now);
+    i.desktop.menu_items = vec![save(false)];
+    i.inject(combo("KeyS", false), now + Duration::from_millis(1999));
+    assert_eq!(i.desktop.selected, [(3, false, 100); 2]);
+    assert!(i.take_feedback().is_none());
+    i.inject(combo("KeyS", false), now + Duration::from_secs(2));
+    assert_eq!(i.desktop.selected.len(), 2);
+    assert_eq!(
+        i.desktop.combos,
+        [(
+            1,
+            Combo {
+                code: "KeyS".into(),
+                ctrl: true,
+                ..Default::default()
+            }
+        )]
+    );
+    assert!(matches!(
+        i.take_feedback(),
+        Some(crate::protocol::Notice::ComboUnverified)
+    ));
 }
