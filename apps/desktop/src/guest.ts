@@ -49,7 +49,26 @@ export class Viewer {
   readonly cursor: HostCursor
 
   constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void,
-    private toolbar: HTMLElement) { this.cursor = new HostCursor(video) }
+    private toolbar: HTMLElement, private speaker: HTMLButtonElement, private audio: HTMLAudioElement) {
+    this.cursor = new HostCursor(video)
+    speaker.onclick = () => void this.playAudio()
+  }
+
+  private async playAudio() {
+    const stream = this.audio.srcObject
+    if (!stream) return
+    try {
+      await this.audio.play()
+      if (this.audio.srcObject === stream) this.speaker.hidden = true
+    } catch {
+      if (this.audio.srcObject === stream) this.speaker.hidden = false
+    }
+  }
+
+  private clearAudio() {
+    this.audio.srcObject = null
+    this.speaker.hidden = true
+  }
 
   get controlling() { return !!this.capture }
 
@@ -167,7 +186,13 @@ export class Viewer {
         void this.send("send_local_candidate", { payload: { kind: "candidate", ...candidate.toJSON() } })
     }
     pc.ontrack = event => {
-      if (pc !== this.pc || event.track.kind !== "video") return
+      if (pc !== this.pc) return
+      if (event.track.kind === "audio") {
+        this.audio.srcObject = new MediaStream([event.track])
+        void this.playAudio()
+        return
+      }
+      if (event.track.kind !== "video") return
       const receiver = event.receiver as RTCRtpReceiver & { playoutDelayHint?: number }
       try {
         if ("jitterBufferTarget" in event.receiver) receiver.jitterBufferTarget = 0
@@ -191,6 +216,7 @@ export class Viewer {
       const ended = () => {
         if (pc !== this.pc) return
         channel.onmessage = null
+        this.clearAudio()
         this.cursor.hide()
         this.allowed = false
         this.input = undefined
@@ -251,6 +277,7 @@ export class Viewer {
     this.channel = undefined
     this.queued = []
     pc?.close()
+    this.clearAudio()
     this.video.srcObject = null
   }
 }

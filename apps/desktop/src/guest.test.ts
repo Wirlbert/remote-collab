@@ -559,3 +559,31 @@ test("unknown control messages do not interrupt the session or later grants", as
   expect(send).not.toHaveBeenCalledWith("report_ice", { status: "bye" })
   ui.update({ status: "Ended" })
 })
+
+test("audio has its own stream, retries blocked playback and clears on disconnect", async () => {
+  vi.stubGlobal("MediaStream", class { constructor(readonly tracks: unknown[]) {} })
+  const pc = mockPeerConnection()
+  const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "m=audio 9 UDP/TLS/RTP/SAVPF 111" })
+  ui.update({ status: "Connected" })
+  const audio = document.querySelector("audio")!
+  audio.play = vi.fn().mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError")).mockResolvedValue(undefined)
+  const videoStream = {}
+  pc.ontrack({ track: { kind: "video" }, streams: [videoStream], receiver: {} })
+  const track = { kind: "audio" }
+  pc.ontrack({ track, streams: [videoStream] })
+  await Promise.resolve()
+  expect(audio.srcObject).toMatchObject({ tracks: [track] })
+  expect(document.querySelector("video")!.srcObject).toBe(videoStream)
+  const speaker = document.getElementById("speaker")!
+  expect(speaker.hidden).toBe(false)
+  expect(speaker.textContent).toBe("點一下開啟聲音")
+  speaker.click()
+  await Promise.resolve()
+  expect(audio.play).toHaveBeenCalledTimes(2)
+  expect(speaker.hidden).toBe(true)
+  ui.update({ status: "Ended" })
+  expect(audio.srcObject).toBeNull()
+})
