@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "capture"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "openh264",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "core"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "futures-util",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "capture",
@@ -2056,7 +2056,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "signaling"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "axum",
  "core",
@@ -4567,7 +4567,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "transport"
-version = "0.1.0-alpha.6"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "capture",

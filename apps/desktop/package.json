@@ -2,7 +2,7 @@
   "name": "remote-collab",
   "private": true,
   "type": "module",
-  "version": "0.1.0-alpha.6",
+  "version": "1.0.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "vite --port 1420 --strictPort",
