@@ -170,9 +170,22 @@ async fn control_heartbeat_and_close() -> Result<()> {
     host.set_control(true).await?;
     host.input_blocked(input::protocol::Reason::OwnWindow)
         .await?;
+    host.menu_open(input::injector::MenuOpen {
+        token: 7,
+        x: 0.12,
+        y: 0.08,
+        items: vec![input::injector::MenuItem::Command {
+            label: "Save".into(),
+            id: 3,
+            enabled: true,
+            checked: false,
+        }],
+    })
+    .await?;
     for expected in [
         r#"{"t":"control","enabled":true}"#,
         r#"{"t":"input.blocked","reason":"own-window"}"#,
+        r#"{"t":"menu.open","token":7,"x":0.12,"y":0.08,"items":[{"label":"Save","id":3,"enabled":true,"checked":false}]}"#,
     ] {
         assert_eq!(
             timeout(Duration::from_secs(1), messages.recv())

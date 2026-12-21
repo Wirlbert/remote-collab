@@ -202,6 +202,7 @@ impl<D: Desktop> Injector<D> {
     }
     fn dispatch(&mut self, input: Input, now: Instant) -> Posted {
         match input {
+            Input::Menu { token, id } => self.select_menu(token, id),
             Input::Release => {
                 self.release();
                 Ok(())

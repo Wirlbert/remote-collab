@@ -158,7 +158,7 @@ async fn offer(settings: &Config, tx: &UnboundedSender<Event>) -> anyhow::Result
 
 fn notice_failure_event(notice: &InputNotice) -> Option<Event> {
     match notice {
-        InputNotice::Blocked { .. } => None,
+        InputNotice::Blocked { .. } | InputNotice::MenuOpen(_) => None,
         InputNotice::Resync { .. } | InputNotice::Control { .. } => Some(Event::IceFailed),
     }
 }
@@ -280,6 +280,7 @@ async fn bridge(
             },
             Some(notice)=input_notices.recv(), if worker.is_some()=>{
                 if let Some(host)=&host{
+                    let failure=notice_failure_event(&notice);
                     let result=match notice{
                         InputNotice::Control{enabled}=>{
                             emit("session://control",json!({"enabled":enabled}));
@@ -287,15 +288,16 @@ async fn bridge(
                         }
                         InputNotice::Resync{epoch}=>host.resync(epoch).await,
                         InputNotice::Blocked{reason}=>host.input_blocked(reason).await,
+                        InputNotice::MenuOpen(menu)=>host.menu_open(menu).await,
                     };
                     if let Err(e) = result {
-                        if let Some(event) = notice_failure_event(&notice) {
+                        if let Some(event) = failure {
                             eprintln!("Control notification failed: {e:#}");
                             let _ = tx.send(event);
                         } else {
                             let error = format!("{e:#}");
                             if blocked_errors.should_log(&error, Instant::now()) {
-                                eprintln!("input.blocked notification failed: {error}");
+                                eprintln!("Input notification failed: {error}");
                             }
                         }
                     }

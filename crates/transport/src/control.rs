@@ -90,6 +90,9 @@ impl Host {
     pub async fn resync(&self, epoch: u32) -> Result<()> {
         send(&self.control, Notice::Resync { epoch }).await
     }
+    pub async fn menu_open(&self, menu: input::injector::MenuOpen) -> Result<()> {
+        send(&self.control, Notice::MenuOpen(menu)).await
+    }
     pub async fn input_blocked(&self, reason: Reason) -> Result<()> {
         send(&self.control, Notice::Blocked { reason }).await
     }

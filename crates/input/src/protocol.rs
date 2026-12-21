@@ -82,6 +82,10 @@ pub enum Input {
     Shortcut {
         name: Shortcut,
     },
+    Menu {
+        token: u32,
+        id: u32,
+    },
     Release,
     Resync {
         epoch: u32,
@@ -102,6 +106,8 @@ pub enum Reason {
 #[derive(Debug, Serialize)]
 #[serde(tag = "t")]
 pub enum Notice {
+    #[serde(rename = "menu.open")]
+    MenuOpen(crate::injector::MenuOpen),
     #[serde(rename = "resync")]
     Resync { epoch: u32 },
     #[serde(rename = "control")]
@@ -133,7 +139,8 @@ pub fn parse(message: &str) -> Result<Input, Reject> {
         Some("key") => {
             serde_json::from_value::<Key>(value["code"].clone()).map_err(|_| Reject::Code)?;
         }
-        Some("move" | "button" | "wheel" | "shortcut" | "release" | "text" | "resync") => {}
+        Some("move" | "button" | "wheel" | "shortcut" | "release" | "text" | "resync" | "menu") => {
+        }
         _ => return Err(Reject::Kind),
     }
     let input: Input = serde_json::from_value(value).map_err(|_| Reject::Invalid)?;
@@ -228,6 +235,73 @@ mod tests {
         );
     }
 
+    #[test]
+    fn menu_wire_format() {
+        use crate::injector::{MenuItem, MenuOpen};
+        let notice = Notice::MenuOpen(MenuOpen {
+            token: 7,
+            x: 0.12,
+            y: 0.08,
+            items: vec![
+                MenuItem::Command {
+                    label: "儲存(&S)\tCtrl+S".into(),
+                    id: 3,
+                    enabled: true,
+                    checked: false,
+                },
+                MenuItem::Separator { separator: true },
+                MenuItem::Submenu {
+                    label: "最近".into(),
+                    enabled: true,
+                    items: vec![MenuItem::Command {
+                        label: "test".into(),
+                        id: 4,
+                        enabled: false,
+                        checked: true,
+                    }],
+                },
+            ],
+        });
+        assert_eq!(
+            serde_json::to_value(notice).unwrap(),
+            json!({"t":"menu.open","token":7,"x":0.12,"y":0.08,"items":[
+                {"label":"儲存(&S)\tCtrl+S","id":3,"enabled":true,"checked":false},
+                {"separator":true},{"label":"最近","enabled":true,"items":[{"label":"test","id":4,"enabled":false,"checked":true}]}
+            ]})
+        );
+        assert_eq!(
+            serde_json::to_value(Notice::Blocked {
+                reason: Reason::Menu
+            })
+            .unwrap(),
+            json!({"t":"input.blocked","reason":"menu"})
+        );
+    }
+    #[test]
+    fn menu_only_accepts_unsigned_32_bit_ids_and_tokens() {
+        for (token, id) in [(7, 3), (0, u32::MAX), (u32::MAX, 0)] {
+            assert_eq!(
+                parse(&json!({"v":1,"t":"menu","token":token,"id":id}).to_string()),
+                Ok(Input::Menu { token, id })
+            );
+        }
+        for key in ["token", "id"] {
+            let mut msg = json!({"v":1,"t":"menu","id":3,"token":1});
+            msg.as_object_mut().unwrap().remove(key);
+            assert_eq!(parse(&msg.to_string()), Err(Reject::Invalid));
+            for bad in [
+                json!(-1),
+                json!(0.5),
+                json!(4294967296_u64),
+                json!("2"),
+                json!(null),
+                json!(false),
+            ] {
+                msg[key] = bad;
+                assert_eq!(parse(&msg.to_string()), Err(Reject::Invalid));
+            }
+        }
+    }
     #[test]
     fn messages() {
         for msg in [

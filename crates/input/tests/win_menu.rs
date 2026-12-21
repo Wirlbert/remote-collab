@@ -39,7 +39,7 @@ fn menu_snapshot_and_command_without_native_popup() {
     assert_eq!((menu.x, menu.y), f.at(r.left, r.bottom));
     assert!(matches!(&menu.items[..],[
  MenuItem::Command{label,id:100,enabled:true,checked:false},
- MenuItem::Command{id:101,enabled:false,..}, MenuItem::Separator,
+ MenuItem::Command{id:101,enabled:false,..}, MenuItem::Separator{separator:true},
  MenuItem::Submenu{items,..}] if label=="儲存\tCtrl+S" && matches!(items[..],[MenuItem::Command{id:102,checked:true,..}])));
     assert_eq!(snapshot(), before);
     f.injector.select_menu(menu.token, 100).unwrap();

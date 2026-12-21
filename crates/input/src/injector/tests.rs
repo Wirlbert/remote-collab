@@ -562,7 +562,16 @@ fn system_menu_executes_once_and_empty_menu_reports() {
     }
     let menu = i.take_menu().unwrap();
     assert_eq!(menu.x, 0.2);
-    assert_eq!(i.select_menu(menu.token, 100), Ok(()));
+    assert_eq!(
+        i.inject(
+            Input::Menu {
+                token: menu.token,
+                id: 100
+            },
+            now
+        ),
+        None
+    );
     assert_eq!(i.select_menu(menu.token, 100), Err(Reason::NoTarget));
     assert_eq!(i.desktop.selected, [(3, true, 100)]);
     i.desktop.menu_items.clear();

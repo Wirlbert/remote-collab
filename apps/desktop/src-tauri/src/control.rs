@@ -1,5 +1,5 @@
 use input::{
-    injector::{Injector, Policy},
+    injector::{Injector, MenuOpen, Policy},
     platform::WindowsDesktop,
     protocol::{Input, Notice, Receiver},
 };
@@ -83,6 +83,11 @@ pub struct Worker {
     thread: Option<thread::JoinHandle<()>>,
     epoch: u32,
 }
+fn forward_menu(tx: &UnboundedSender<Notice>, menu: Option<MenuOpen>) {
+    if let Some(menu) = menu {
+        let _ = tx.send(Notice::MenuOpen(menu));
+    }
+}
 impl Worker {
     pub fn attach(host: &transport::Host, feedback: UnboundedSender<Notice>) -> Self {
         let worker = Self::start(feedback, |flag, tx| {
@@ -104,6 +109,7 @@ impl Worker {
                         if let Some(reason) = injector.inject(input, Instant::now()) {
                             let _ = tx.send(Notice::Blocked { reason });
                         }
+                        forward_menu(&tx, injector.take_menu());
                     }
                     Action::Suspend => injector.suspend(),
                     Action::AwaitResync(epoch) => injector.await_resync(epoch),
@@ -262,6 +268,25 @@ mod tests {
         (worker, control, rx, feedback)
     }
     const TEXT: &str = r#"{"v":1,"t":"text","text":"abc"}"#;
+    #[test]
+    fn injector_menu_enters_control_feedback() {
+        let (tx, mut rx) = unbounded_channel();
+        forward_menu(&tx, None);
+        forward_menu(
+            &tx,
+            Some(MenuOpen {
+                token: 9,
+                x: 0.4,
+                y: 0.5,
+                items: vec![],
+            }),
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Notice::MenuOpen(MenuOpen { token: 9, .. }))
+        ));
+        assert!(rx.try_recv().is_err());
+    }
     #[test]
     fn new_connection_defaults_off() {
         let (worker, control, rx, _feedback) = fixture();

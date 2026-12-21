@@ -12,7 +12,7 @@
 
 ## 3. 協定與串接
 
-- [ ] 3.1 依 design D6：`protocol` 新增 `Notice::MenuOpen`、`Reason::Menu`、`Input::Menu { token, id }`；`apps/desktop/src-tauri` 把注入器產生的 `menu.open` 經 `control` 通道送給 Guest；驗證：`cargo test -p input protocol::` 測試 `menu.open` 序列化格式（含子選單與分隔線）、`menu` 訊息的合法與非法樣本；`cargo test -p desktop` 測試注入器回傳的選單通知會被送到 `control` 通道
+- [x] 3.1 依 design D6：`protocol` 新增 `Notice::MenuOpen`、`Reason::Menu`、`Input::Menu { token, id }`；`apps/desktop/src-tauri` 把注入器產生的 `menu.open` 經 `control` 通道送給 Guest；驗證：`cargo test -p input protocol::` 測試 `menu.open` 序列化格式（含子選單與分隔線）、`menu` 訊息的合法與非法樣本；`cargo test -p desktop` 測試注入器回傳的選單通知會被送到 `control` 通道
 
 ## 4. Guest 介面與文件
 

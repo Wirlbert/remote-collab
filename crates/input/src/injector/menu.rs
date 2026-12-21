@@ -1,9 +1,12 @@
 use super::*;
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
 pub enum MenuItem {
-    Separator,
+    Separator {
+        separator: bool,
+    },
     Command {
         label: String,
         id: u32,
@@ -23,6 +26,7 @@ pub struct Menu {
     pub anchor: Point,
     pub items: Vec<MenuItem>,
 }
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct MenuOpen {
     pub token: u32,
     pub x: f64,
@@ -65,7 +69,7 @@ impl<D: Desktop> Injector<D> {
         if menu
             .items
             .iter()
-            .all(|item| matches!(item, MenuItem::Separator))
+            .all(|item| matches!(item, MenuItem::Separator { .. }))
         {
             return Err(Reason::Menu);
         }

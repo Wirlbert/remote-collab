@@ -52,7 +52,7 @@ impl Reader {
                 continue;
             };
             if data.fType.contains(MFT_SEPARATOR) {
-                items.push(MenuItem::Separator);
+                items.push(MenuItem::Separator { separator: true });
                 continue;
             }
             if label.trim().is_empty() {
@@ -61,7 +61,10 @@ impl Reader {
             let enabled = data.fState.0 & MFS_DISABLED.0 == 0;
             if !data.hSubMenu.0.is_null() {
                 let children = self.popup(data.hSubMenu, n, depth + 1);
-                if children.iter().any(|i| !matches!(i, MenuItem::Separator)) {
+                if children
+                    .iter()
+                    .any(|i| !matches!(i, MenuItem::Separator { .. }))
+                {
                     items.push(MenuItem::Submenu {
                         label,
                         enabled,
