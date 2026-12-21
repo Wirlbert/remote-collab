@@ -2,6 +2,7 @@ import type { Command } from "./app"
 
 export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown) => void) {
   let events: AbortController | undefined
+  const exit = bar.querySelector<HTMLButtonElement>("#exit-fullscreen")!
   let on = false
   let timer: number | undefined
   function sync(value: boolean) {
@@ -9,7 +10,7 @@ export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown
     on = value
     window.clearTimeout(timer)
     document.body.classList.toggle("fullscreen", on)
-    bar.hidden = !on
+    exit.hidden = !on
     bar.classList.remove("revealed")
   }
   function set(value: boolean) {
@@ -30,7 +31,10 @@ export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown
   }
   bar.onpointerenter = reveal
   bar.onpointerleave = hideSoon
-  bar.querySelector("button")!.onclick = () => set(false)
+  exit.onclick = () => {
+    set(false)
+    document.querySelector<HTMLElement>(".remote-keyboard")?.focus({ preventScroll: true })
+  }
 
   function connected(active: boolean) {
     if (!active) {

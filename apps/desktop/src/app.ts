@@ -77,7 +77,16 @@ export function mount(root: HTMLElement, invoke: Command) {
           <input id="pair" placeholder="000000" type="text" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
           <button class="primary">請求連線</button>
         </form>
-        <div id="fullscreen-bar" hidden><button type="button">離開全螢幕</button></div>
+        <div id="fullscreen-bar">
+          <button type="button" id="exit-fullscreen" hidden>離開全螢幕</button>
+          <div id="system-keys" role="group" aria-label="系統按鍵" hidden>
+            <button type="button" data-code="F11">送出 F11</button>
+            <button type="button" data-code="F4">Alt+F4</button>
+            <button type="button" data-code="Space">Alt+Space</button>
+            <button type="button" id="windows" aria-haspopup="menu">切換視窗</button>
+            <small>Win 與 Ctrl+Alt+Del 會影響對方整個桌面，因此不提供。</small>
+          </div>
+        </div>
         <video hidden autoplay muted playsinline aria-label="遠端畫面"></video>
         <button class="danger" id="leave" hidden>中斷</button>
       </article>
@@ -108,7 +117,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
   }
   const screen = fullscreen(el("fullscreen-bar"), invoke, error)
-  const viewer = new Viewer(video, send, guestStatus)
+  const viewer = new Viewer(video, send, guestStatus, el("system-keys"))
   const showMode = (guest: boolean) => {
     if (active) return
     watching = guest

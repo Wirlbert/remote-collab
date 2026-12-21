@@ -1,4 +1,4 @@
-import { RemoteMenu, validMenu } from "./menu"
+import { RemoteMenu, validMenu, validWindows } from "./menu"
 import { blockedReporter, captureKeyboard } from "./keyboard"
 import { capturePointer, type SendInput } from "./pointer"
 import type { Command } from "./app"
@@ -44,7 +44,8 @@ export class Viewer {
   private menu = new RemoteMenu()
   private resetPointer?: () => void
 
-  constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void) {}
+  constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void,
+    private toolbar: HTMLElement) {}
 
   get controlling() { return !!this.capture }
 
@@ -64,11 +65,25 @@ export class Viewer {
       const send: SendInput = message => {
         if (!this.menu.active && !signal.aborted && channel.readyState === "open") channel.send(JSON.stringify({ v: 1, ...message }))
       }
+      this.toolbar.hidden = false
+      this.toolbar.addEventListener("click", event => {
+        if (!(event.target instanceof HTMLButtonElement)) return
+        const code = event.target.dataset.code
+        if (code === "F11") {
+          for (const down of [true, false]) send({ t: "key", code, down })
+        } else if (code === "F4" || code === "Space") {
+          send({ t: "combo", code, ctrl: false, alt: true, shift: false })
+        } else if (event.target.id === "windows") {
+          send({ t: "windows" })
+        }
+        this.video.parentElement?.querySelector<HTMLElement>(".remote-keyboard")?.focus({ preventScroll: true })
+      }, { signal })
       this.resetPointer = capturePointer(this.video, send, signal)
       this.keyboard = captureKeyboard(this.video, send, message => this.show(message), signal, () => this.menu.active)
     } else {
       this.clearTip()
       this.menu.close()
+      this.toolbar.hidden = true
       this.keyboard = undefined
       this.resetPointer = undefined
       this.capture?.abort()
@@ -170,6 +185,14 @@ export class Viewer {
           && notice.epoch >= 0 && notice.epoch <= 0xffffffff) {
           this.pendingEpoch = notice.epoch
           this.syncInput()
+        }
+        if (notice?.t === "windows" && this.controlling && validWindows(notice)) {
+          this.resetPointer?.()
+          this.menu.openWindows(this.toolbar.querySelector("#windows")!, notice.items, id => {
+            if (!this.controlling || this.input?.readyState !== "open") return
+            this.input.send(JSON.stringify({ v: 1, t: "window.raise", token: notice.token, id }))
+            this.keyboard?.targetChanged()
+          })
         }
         if (notice?.t === "menu.open" && this.controlling && validMenu(notice)) {
           this.resetPointer?.()

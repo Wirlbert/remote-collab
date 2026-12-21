@@ -215,7 +215,7 @@ test.each(["disconnected", "failed"])("blocks all input during %s until ordered 
   ui.update({ status: "Ended" })
 })
 
-async function menuFixture() {
+async function menuFixture(openInitially = true) {
   vi.useFakeTimers()
   const pc = mockPeerConnection()
   const ui = mount(document.body, vi.fn().mockResolvedValue(undefined))
@@ -240,7 +240,7 @@ async function menuFixture() {
     { label: "A && B", enabled: true, items: [{ label: "文件", id: 102, enabled: true }] },
   ] })
   const key = (key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { key, code: key }))
-  open()
+  if (openInitially) open()
   return { input, video, notice, pc, open, key, end: () => ui.update({ status: "Ended" }) }
 }
 
@@ -289,7 +289,7 @@ test("arrows navigate submenus and a mouse command sends the leaf id", async () 
   expect(document.querySelectorAll(".remote-menu")).toHaveLength(1)
   key("ArrowUp")
   expect(document.activeElement?.textContent).toContain("儲存")
-  document.querySelector<HTMLButtonElement>("[aria-haspopup=menu]")!.click()
+  document.querySelector<HTMLButtonElement>(".remote-menu [aria-haspopup=menu]")!.click()
   document.querySelectorAll<HTMLButtonElement>(".remote-menu button")[3].click()
   expect(input.send).toHaveBeenCalledExactlyOnceWith('{"v":1,"t":"menu","token":7,"id":102}')
   end()
@@ -385,4 +385,44 @@ test("F11 stays local, preserves contained video coordinates and exits on Ended"
   expect(invoke).toHaveBeenLastCalledWith("set_fullscreen", { on: false })
   expect(document.body.classList.contains("fullscreen")).toBe(false)
   expect(document.getElementById("viewer-hint")?.textContent).toBe("對方已中斷連線")
+})
+
+test("system keys and the window picker require control and work in the fullscreen bar", async () => {
+  const { input, key, notice, end } = await menuFixture(false)
+  const toolbar = document.getElementById("system-keys")!
+  const click = (name: string) => Array.from(toolbar.querySelectorAll("button"))
+    .find(button => button.textContent === name)!.click()
+  expect(toolbar.hidden).toBe(false)
+  expect(toolbar.textContent).toContain("Win 與 Ctrl+Alt+Del 會影響對方整個桌面，因此不提供")
+  key("F11")
+  expect(document.body.classList.contains("fullscreen")).toBe(true)
+  expect(document.querySelector("#fullscreen-bar")?.contains(toolbar)).toBe(true)
+  click("送出 F11")
+  expect(document.body.classList.contains("fullscreen")).toBe(true)
+  click("Alt+F4")
+  click("Alt+Space")
+  click("切換視窗")
+  notice({ t: "windows", token: -1, items: [] })
+  expect(document.querySelector(".remote-menu")).toBeNull()
+  const list = { t: "windows", token: 9, items: [{ id: 0, title: "編輯器" }, { id: 1, title: "<b>A & B</b>" }] }
+  notice(list)
+  const rows = document.querySelectorAll<HTMLButtonElement>(".remote-menu button")
+  expect(rows[1].textContent).toBe("<b>A & B</b>")
+  rows[1].click()
+  expect(document.activeElement).toBe(document.querySelector(".remote-keyboard"))
+  expect(input.send.mock.calls.map(([s]) => JSON.parse(s))).toEqual([
+    { v: 1, t: "key", code: "F11", down: true },
+    { v: 1, t: "key", code: "F11", down: false },
+    { v: 1, t: "combo", code: "F4", ctrl: false, alt: true, shift: false },
+    { v: 1, t: "combo", code: "Space", ctrl: false, alt: true, shift: false },
+    { v: 1, t: "windows" },
+    { v: 1, t: "window.raise", token: 9, id: 1 },
+  ])
+  notice(list)
+  notice({ t: "control", enabled: false })
+  expect(toolbar.hidden).toBe(true)
+  expect(document.querySelector(".remote-menu")).toBeNull()
+  click("Alt+F4")
+  expect(input.send).toHaveBeenCalledTimes(6)
+  end()
 })
