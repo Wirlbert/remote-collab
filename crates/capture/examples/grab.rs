@@ -10,6 +10,28 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod platform {
+    use windows::Win32::{
+        Foundation::POINT,
+        UI::{HiDpi::*, WindowsAndMessaging::GetCursorPos},
+    };
+
+    pub fn print_cursor() {
+        let mut p = POINT::default();
+        // SAFETY: Use physical coordinates on this thread only and restore the previous context.
+        unsafe {
+            let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            match GetCursorPos(&mut p) {
+                Ok(()) => println!("GetCursorPos (unscaled): {}, {}", p.x, p.y),
+                Err(err) => eprintln!("GetCursorPos unavailable: {err}"),
+            }
+            if !previous.0.is_null() {
+                let _ = SetThreadDpiAwarenessContext(previous);
+            }
+        }
+    }
+}
+
 fn arg(key: &str, default: &str) -> String {
     env::args()
         .skip_while(|a| a != key)
@@ -35,6 +57,7 @@ fn main() -> Result<()> {
         );
         last = source.next_frame()?;
     }
+    platform::print_cursor();
     println!(
         "Average FPS: {:.1}",
         count as f64 / start.elapsed().as_secs_f64()

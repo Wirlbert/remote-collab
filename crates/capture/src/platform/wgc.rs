@@ -72,7 +72,7 @@ impl Wgc {
             Ok(())
         }))?;
         let session = pool.CreateCaptureSession(&item)?;
-        session.SetIsCursorCaptureEnabled(true)?;
+        session.SetIsCursorCaptureEnabled(false)?;
         // Older Windows versions and some privacy policies require the border.
         let _ = session.SetIsBorderRequired(false);
         session.StartCapture()?;
