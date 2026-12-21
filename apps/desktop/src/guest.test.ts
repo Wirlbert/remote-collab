@@ -319,3 +319,62 @@ test("menu moves inside the viewport and rejects an invalid command", async () =
     end()
   }
 })
+
+test("F11 stays local, preserves contained video coordinates and exits on Ended", async () => {
+  vi.useFakeTimers()
+  const pc = mockPeerConnection()
+  const invoke = vi.fn().mockResolvedValue(undefined)
+  const ui = mount(document.body, invoke)
+  document.getElementById("watch")!.click()
+  ui.update({ status: "Connecting" })
+  await ui.remote({ kind: "offer", sdp: "remote" })
+  ui.update({ status: "Connected" })
+  const input = { label: "input", readyState: "open", send: vi.fn() }
+  const control = { label: "control", readyState: "open", send: vi.fn(), onmessage: vi.fn() }
+  pc.ondatachannel({ channel: input })
+  pc.ondatachannel({ channel: control })
+  const f11 = () => {
+    const e = new KeyboardEvent("keydown", { code: "F11", bubbles: true, cancelable: true })
+    ;(document.querySelector(".remote-keyboard") ?? window).dispatchEvent(e)
+    expect(e.defaultPrevented).toBe(true)
+  }
+  f11()
+  expect(invoke).toHaveBeenLastCalledWith("set_fullscreen", { on: true })
+  const bar = document.getElementById("fullscreen-bar")!
+  const move = (clientY: number) => window.dispatchEvent(new MouseEvent("pointermove", { clientY }))
+  move(6)
+  expect(bar.classList.contains("revealed")).toBe(false)
+  move(5)
+  move(80)
+  vi.advanceTimersByTime(1999)
+  expect(bar.classList.contains("revealed")).toBe(true)
+  vi.advanceTimersByTime(1)
+  expect(bar.classList.contains("revealed")).toBe(false)
+  control.onmessage({ data: '{"t":"control","enabled":true}' })
+  f11()
+  expect(invoke).toHaveBeenLastCalledWith("set_fullscreen", { on: false })
+  expect(input.send).not.toHaveBeenCalled()
+  const video = document.querySelector("video")!
+  Object.defineProperties(video, { videoWidth: { value: 1920 }, videoHeight: { value: 1080 } })
+  video.setPointerCapture = vi.fn()
+  const click = (width: number, height: number) => {
+    video.getBoundingClientRect = () => new DOMRect(0, 0, width, height)
+    for (const type of ["pointerdown", "pointerup"])
+      video.dispatchEvent(new MouseEvent(type, { clientX: width / 4, clientY: height / 2 }))
+  }
+  click(800, 600)
+  f11()
+  click(1920, 1080)
+  expect(input.send.mock.calls[0]).toEqual(input.send.mock.calls[2])
+  expect(input.send).toHaveBeenCalledTimes(4)
+  ui.fullscreen(false)
+  expect(document.body.classList.contains("fullscreen")).toBe(false)
+  f11()
+  bar.querySelector("button")!.click()
+  expect(invoke).toHaveBeenLastCalledWith("set_fullscreen", { on: false })
+  f11()
+  ui.update({ status: "Ended", reason: "PeerLeft" })
+  expect(invoke).toHaveBeenLastCalledWith("set_fullscreen", { on: false })
+  expect(document.body.classList.contains("fullscreen")).toBe(false)
+  expect(document.getElementById("viewer-hint")?.textContent).toBe("對方已中斷連線")
+})

@@ -13,7 +13,7 @@
 
 ## 3. Guest 端
 
-- [ ] 3.1 全螢幕（design D1）：F11 切換、`body.fullscreen` 樣式、上緣 6 px 浮出列與 2 秒自動隱藏、「離開全螢幕」、會話結束時離開全螢幕；驗證：Vitest 測試 F11 呼叫 `set_fullscreen(true)` 再按呼叫 `false` 且不送任何輸入訊息、`Ended` 狀態會呼叫 `set_fullscreen(false)`、全螢幕前後同一點擊位置換算出的座標相同
+- [x] 3.1 全螢幕（design D1）：F11 切換、`body.fullscreen` 樣式、上緣 6 px 浮出列與 2 秒自動隱藏、「離開全螢幕」、會話結束時離開全螢幕；驗證：Vitest 測試 F11 呼叫 `set_fullscreen(true)` 再按呼叫 `false` 且不送任何輸入訊息、`Ended` 狀態會呼叫 `set_fullscreen(false)`、全螢幕前後同一點擊位置換算出的座標相同
 - [ ] 3.2 按鍵處理（design D2、D5）：取得控制時攔截預設行為的範圍、`combo`/`key`/`shortcut`/`text` 的分流、`combo.unverified` 提示與 10 秒節流、移除舊的「部分快捷鍵可能無效」提示；驗證：Vitest 測試 `Ctrl+S` 送 `combo` 且 `preventDefault`、`Ctrl+C` 仍送 `shortcut`、`Shift+A` 走 `text`、F5 送 `key` 且 `preventDefault`、單獨 `Alt` 被 `preventDefault`、未取得控制時 `Ctrl+S` 不送出、同一提示 10 秒內只顯示一次
 - [ ] 3.3 系統按鍵工具列與視窗清單（design D4）：按鈕送出的訊息、說明文字、視窗清單呈現與選取、全螢幕時放進浮出列、失去控制時隱藏；驗證：Vitest 測試「送出 F11」送出按下與放開、「Alt+F4」送 `combo`、收到 `windows` 通知後顯示清單且選取送出正確 token/id、未取得控制時工具列不顯示、說明文字存在
 

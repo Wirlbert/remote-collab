@@ -1,3 +1,4 @@
+import { fullscreen } from "./fullscreen"
 import { settingsPage } from "./settings"
 import { Viewer, type Signal } from "./guest"
 
@@ -76,6 +77,7 @@ export function mount(root: HTMLElement, invoke: Command) {
           <input id="pair" placeholder="000000" type="text" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="off" required>
           <button class="primary">請求連線</button>
         </form>
+        <div id="fullscreen-bar" hidden><button type="button">離開全螢幕</button></div>
         <video hidden autoplay muted playsinline aria-label="遠端畫面"></video>
         <button class="danger" id="leave" hidden>中斷</button>
       </article>
@@ -105,6 +107,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     if (watching && !video.hidden && !interrupted)
       el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
   }
+  const screen = fullscreen(el("fullscreen-bar"), invoke, error)
   const viewer = new Viewer(video, send, guestStatus)
   const showMode = (guest: boolean) => {
     if (active) return
@@ -197,6 +200,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       el("viewer-hint").textContent = description(state)
       el("join").hidden = active
       el("leave").hidden = !active
+      screen.connected(sharing)
       video.hidden = !sharing
       guestStatus(viewer.controlling)
       root.classList.toggle("playing", sharing)
@@ -216,5 +220,5 @@ export function mount(root: HTMLElement, invoke: Command) {
     else dismiss()
   }
   update({ status: "Idle" })
-  return { update, error, remote, control, shortcut }
+  return { update, error, remote, control, shortcut, fullscreen: screen.sync }
 }

@@ -79,3 +79,15 @@ video { grid-column: 1 / -1; grid-row: 2; background: black; width: 100%; height
 .remote-menu kbd { font: inherit; color: #526662 }
 .remote-menu button:focus, .remote-menu [aria-expanded=true] { background: #d9ede8; color: #075b52; outline: none }
 .remote-menu hr { border: 0; border-top: 1px solid #dbe5e2; margin: 4px 8px }
+
+body.fullscreen { overflow: hidden; background: black }
+.fullscreen header, .fullscreen #viewer-title, .fullscreen #viewer-hint, .fullscreen #leave { display: none }
+.fullscreen video { position: fixed; inset: 0; width: 100vw; height: 100dvh; object-fit: contain }
+.fullscreen .remote-tip { z-index: 5 }
+#fullscreen-bar {
+  position: fixed; z-index: 6; top: 0; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 8px; max-width: 100vw; width: max-content;
+  padding: 8px 12px; background: #fff; border-radius: 0 0 12px 12px; box-shadow: 0 4px 20px #0003
+}
+#fullscreen-bar:not(.revealed) { visibility: hidden }
+#fullscreen-bar button { padding: 5px 12px; font-size: 14px; white-space: nowrap }
