@@ -6,7 +6,10 @@ use std::time::Instant;
 
 #[test]
 fn background_edit() {
-    let mut f = Fixture::new(false);
+    Fixture::run(false, check);
+}
+
+fn check(mut f: Fixture) {
     let edit = platform::edit::edit(&f);
     let before = snapshot();
     assert_ne!(before.1, edit);

@@ -11,9 +11,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[test]
 fn drag_resize_zoom_without_activation() {
+    Fixture::run_with_style(false, WS_OVERLAPPEDWINDOW, check);
+}
+
+fn check(mut f: Fixture) {
     let desktop = WindowsDesktop::on_injection_thread();
     let before = snapshot();
-    let mut f = Fixture::with_style(false, WS_OVERLAPPEDWINDOW);
     let w = f.window.0 as usize;
     let rect = || desktop.window_rect(w).unwrap();
     let initial = rect();

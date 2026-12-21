@@ -7,7 +7,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[test]
 fn click_drag_and_wheel_without_activation() {
-    let mut f = Fixture::new(false);
+    Fixture::run(false, check);
+}
+
+fn check(mut f: Fixture) {
     let before = snapshot();
     assert_eq!(f.button(120, 130, true), None);
     let (x, y) = f.at(60, 200);

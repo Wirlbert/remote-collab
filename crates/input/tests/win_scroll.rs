@@ -10,7 +10,10 @@ use windows::{
 
 #[test]
 fn scrollbar_moves_background_edit() {
-    let mut f = Fixture::new(false);
+    Fixture::run(false, check);
+}
+
+fn check(mut f: Fixture) {
     let desktop = WindowsDesktop::on_injection_thread();
     let before = snapshot();
     let text = HSTRING::from(

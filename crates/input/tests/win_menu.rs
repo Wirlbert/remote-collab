@@ -12,8 +12,11 @@ use windows::{
 
 #[test]
 fn menu_snapshot_and_command_without_native_popup() {
+    Fixture::run_with_style(false, WS_OVERLAPPEDWINDOW, check);
+}
+
+fn check(mut f: Fixture) {
     let desktop = WindowsDesktop::on_injection_thread();
-    let mut f = Fixture::with_style(false, WS_OVERLAPPEDWINDOW);
     let before = snapshot();
     let mut r = RECT::default();
     // SAFETY: All menus are created here, transferred to the fixture window, and use static strings.

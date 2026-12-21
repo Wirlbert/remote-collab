@@ -6,11 +6,11 @@ use input::{
 use std::{
     cell::RefCell,
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use windows::{
-    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
-    core::w,
+    Win32::{Foundation::*, System::StationsAndDesktops::*, UI::WindowsAndMessaging::*},
+    core::{HSTRING, Owned, PCWSTR, w},
 };
 
 pub type Message = (u32, usize, i32, i32);
@@ -44,22 +44,64 @@ pub struct Fixture {
 }
 impl Fixture {
     #[allow(dead_code)] // Each integration test compiles this shared fixture separately.
-    pub fn new(block_own_process: bool) -> Self {
-        Self::with_style(block_own_process, WS_POPUP)
+    pub fn run(block_own_process: bool, test: fn(Self)) {
+        Self::run_with_style(block_own_process, WS_POPUP, test)
     }
-    pub fn with_style(block_own_process: bool, style: WINDOW_STYLE) -> Self {
-        let desktop = WindowsDesktop::on_injection_thread();
-        let r = desktop.monitor_rect().unwrap();
-        let class = w!("RemoteCollabInputTest");
+    pub fn run_with_style(block_own_process: bool, style: WINDOW_STYLE, test: fn(Self)) {
         // SAFETY: Static class name and callback remain valid throughout the test.
-        let window = unsafe {
+        unsafe {
             let atom = RegisterClassW(&WNDCLASSW {
                 style: CS_DBLCLKS,
                 lpfnWndProc: Some(procedure),
-                lpszClassName: class,
+                lpszClassName: w!("RemoteCollabInputTest"),
                 ..Default::default()
             });
             assert_ne!(atom, 0);
+        }
+        let before = snapshot();
+        if let Some(f) = Self::try_new(block_own_process, style) {
+            test(f);
+        } else {
+            // Never inject through a covering window. Run the same Win32 test on
+            // a private desktop without switching the user's visible desktop.
+            let name = HSTRING::from(format!("RemoteCollabInputTest-{}", std::process::id()));
+            let access = DESKTOP_CREATEWINDOW.0
+                | DESKTOP_CREATEMENU.0
+                | DESKTOP_READOBJECTS.0
+                | DESKTOP_WRITEOBJECTS.0;
+            // SAFETY: The name lives through creation. The owner outlives the joined thread.
+            let private = unsafe {
+                Owned::new(
+                    CreateDesktopW(
+                        &name,
+                        PCWSTR::null(),
+                        None,
+                        DESKTOP_CONTROL_FLAGS::default(),
+                        access,
+                        None,
+                    )
+                    .unwrap(),
+                )
+            };
+            let handle = private.0 as usize;
+            std::thread::spawn(move || {
+                // SAFETY: The desktop is live and this fresh thread owns no windows or hooks.
+                unsafe { SetThreadDesktop(HDESK(handle as *mut _)).unwrap() };
+                test(
+                    Self::try_new(block_own_process, style)
+                        .expect("fixture obscured on private desktop"),
+                );
+            })
+            .join()
+            .unwrap();
+        }
+        assert_eq!(snapshot(), before);
+    }
+    fn try_new(block_own_process: bool, style: WINDOW_STYLE) -> Option<Self> {
+        let desktop = WindowsDesktop::on_injection_thread();
+        let r = desktop.monitor_rect().unwrap();
+        // SAFETY: The registered class and callback remain live until the test exits.
+        let window = unsafe {
             let w = CreateWindowExW(
                 WS_EX_TOPMOST
                     | if style == WS_POPUP {
@@ -67,7 +109,7 @@ impl Fixture {
                     } else {
                         WINDOW_EX_STYLE::default()
                     },
-                class,
+                w!("RemoteCollabInputTest"),
                 w!(""),
                 style,
                 100,
@@ -84,39 +126,13 @@ impl Fixture {
             w
         };
         pump();
-        // A non-activating show can leave the fixture behind another topmost window.
-        // Only adjust the test window during setup, before injecting any input.
-        let expected = Some(window.0 as usize);
-        let probe = (120, 130);
-        if desktop.window_at(probe) != expected {
-            // SAFETY: The fixture owns this live window. Preserve geometry and activation.
-            unsafe {
-                SetWindowPos(
-                    window,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                )
-                .unwrap();
-            }
-            let deadline = Instant::now() + Duration::from_secs(1);
-            loop {
-                pump();
-                let hit = desktop.window_at(probe);
-                if hit == expected {
-                    break;
-                }
-                assert!(
-                    Instant::now() < deadline,
-                    "fixture {expected:?} obscured at {probe:?} by {hit:?}"
-                );
-                std::thread::sleep(Duration::from_millis(10));
-            }
+        if desktop.window_at((120, 130)) != Some(window.0 as usize) {
+            eprintln!("Fixture obscured at (120, 130)");
+            // SAFETY: This thread owns the window and has not passed it to the test.
+            unsafe { DestroyWindow(window).unwrap() };
+            return None;
         }
-        Self {
+        Some(Self {
             injector: Injector::new(
                 desktop,
                 Policy { block_own_process },
@@ -125,7 +141,7 @@ impl Fixture {
             window,
             width: f64::from(r.width - 1),
             height: f64::from(r.height - 1),
-        }
+        })
     }
     pub fn at(&self, x: i32, y: i32) -> (f64, f64) {
         (f64::from(x) / self.width, f64::from(y) / self.height)

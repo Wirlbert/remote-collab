@@ -4,7 +4,10 @@ use input::protocol::Reason;
 use platform::*;
 #[test]
 fn protects_own_root_including_child() {
-    let mut f = Fixture::new(true);
+    Fixture::run(true, check);
+}
+
+fn check(mut f: Fixture) {
     let before = snapshot();
     assert_eq!(f.button(120, 130, true), Some(Reason::OwnWindow));
     assert!(
