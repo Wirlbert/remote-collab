@@ -4,6 +4,17 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum Message {
+    #[serde(rename = "ping")]
+    Ping,
+    #[serde(rename = "pong")]
+    Pong,
+    #[serde(rename = "session.resume")]
+    Resume {
+        session_id: Uuid,
+        resume_token: String,
+    },
+    #[serde(rename = "session.resumed")]
+    Resumed { session_id: Uuid },
     #[serde(rename = "host.register")]
     Register { device_name: String },
     #[serde(rename = "host.registered")]
@@ -22,9 +33,18 @@ pub enum Message {
     #[serde(rename = "host.decision")]
     Decision { request_id: Uuid, accept: bool },
     #[serde(rename = "join.accepted")]
-    Accepted { session_id: Uuid, host_name: String },
+    Accepted {
+        session_id: Uuid,
+        host_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_token: Option<String>,
+    },
     #[serde(rename = "session.started")]
-    Started { session_id: Uuid },
+    Started {
+        session_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resume_token: Option<String>,
+    },
     #[serde(rename = "join.rejected")]
     Rejected { reason: Rejection },
     #[serde(rename = "signal")]
@@ -79,6 +99,7 @@ pub enum ErrorCode {
     CodeLocked,
     UnsupportedVersion,
     BadRequest,
+    ResumeFailed,
 }
 
 impl Message {
@@ -110,9 +131,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn keepalive_and_legacy_accept() {
+        assert_eq!(Message::Ping.encode(), r#"{"v":1,"type":"ping"}"#);
+        assert_eq!(Message::Pong.encode(), r#"{"v":1,"type":"pong"}"#);
+        let wire = json!({"v":1,"type":"join.accepted","sessionId":Uuid::nil(),"hostName":"A"});
+        assert!(matches!(
+            Message::decode(&wire.to_string()),
+            Ok(Message::Accepted {
+                resume_token: None,
+                ..
+            })
+        ));
+    }
+    #[test]
     fn round_trip_v1() {
         let id = Uuid::new_v4();
         for body in [
+            json!({"type":"ping"}),
+            json!({"type":"pong"}),
+            json!({"type":"session.resume","sessionId":id,"resumeToken":"abc"}),
+            json!({"type":"session.resumed","sessionId":id}),
+            json!({"type":"join.accepted","sessionId":id,"hostName":"A","resumeToken":"abc"}),
+            json!({"type":"session.started","sessionId":id,"resumeToken":"def"}),
+            json!({"type":"error","code":"resume_failed","message":"failed"}),
             json!({"type":"host.register","deviceName":"A"}),
             json!({"type":"host.registered","code":"001234","expiresAt":1800000000000_i64}),
             json!({"type":"guest.join","code":"001234","deviceName":"B"}),

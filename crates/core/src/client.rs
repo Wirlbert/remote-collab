@@ -191,6 +191,7 @@ async fn ice_deadline_without_candidates() {
         Message::Accepted {
             session_id: uuid::Uuid::nil(),
             host_name: "A".into(),
+            resume_token: None,
         },
     ] {
         ws.send(Wire::text(msg.encode())).await.unwrap();

@@ -248,9 +248,16 @@ impl Lobby {
             Message::Accepted {
                 session_id,
                 host_name: reg.name,
+                resume_token: None,
             },
         );
-        self.send(host, Message::Started { session_id });
+        self.send(
+            host,
+            Message::Started {
+                session_id,
+                resume_token: None,
+            },
+        );
     }
 
     fn cancel_requests(&mut self, host: Id) {

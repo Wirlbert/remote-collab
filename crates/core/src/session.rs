@@ -234,7 +234,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
                 ],
             )
         }
-        (Approving { guest_name, .. }, Remote(M::Started { session_id })) => connect(Peer {
+        (Approving { guest_name, .. }, Remote(M::Started { session_id, .. })) => connect(Peer {
             session_id,
             name: guest_name.clone(),
             host: true,
@@ -245,6 +245,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             Remote(M::Accepted {
                 session_id,
                 host_name,
+                ..
             }),
         ) => connect(Peer {
             session_id,
@@ -376,13 +377,22 @@ mod tests {
         let (s, fx) = if host {
             let prompt = consent();
             assert!(
-                step(prompt.clone(), Remote(M::Started { session_id }))
-                    .1
-                    .is_empty()
+                step(
+                    prompt.clone(),
+                    Remote(M::Started {
+                        session_id,
+                        resume_token: None
+                    })
+                )
+                .1
+                .is_empty()
             );
             step(
                 step(prompt, Consent(Uuid::nil(), true)).0,
-                Remote(M::Started { session_id }),
+                Remote(M::Started {
+                    session_id,
+                    resume_token: None,
+                }),
             )
         } else {
             step(
@@ -390,6 +400,7 @@ mod tests {
                 Remote(M::Accepted {
                     session_id,
                     host_name: "A".into(),
+                    resume_token: None,
                 }),
             )
         };

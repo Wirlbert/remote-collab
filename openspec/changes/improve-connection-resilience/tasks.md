@@ -2,7 +2,7 @@
 
 ## 1. 協定與用戶端狀態機（crates/core）
 
-- [ ] 1.1 `protocol.rs` 依 design D1 新增 `ping`、`pong`、`session.resume`、`session.resumed` 訊息、`ErrorCode::ResumeFailed`（`resume_failed`），`Accepted`/`Started` 新增 `resume_token: Option<String>`（`#[serde(default)]`，序列化欄位名 `resumeToken`）；驗證：`cargo test -p core protocol::` 新增測試：`Message::Ping.encode()` 正好等於 `{"v":1,"type":"ping"}`、`pong` 能解碼、不含 `resumeToken` 的舊版 `join.accepted` 仍能解碼為 `None`、各新訊息往返序列化
+- [x] 1.1 `protocol.rs` 依 design D1 新增 `ping`、`pong`、`session.resume`、`session.resumed` 訊息、`ErrorCode::ResumeFailed`（`resume_failed`），`Accepted`/`Started` 新增 `resume_token: Option<String>`（`#[serde(default)]`，序列化欄位名 `resumeToken`）；驗證：`cargo test -p core protocol::` 新增測試：`Message::Ping.encode()` 正好等於 `{"v":1,"type":"ping"}`、`pong` 能解碼、不含 `resumeToken` 的舊版 `join.accepted` 仍能解碼為 `None`、各新訊息往返序列化
 - [ ] 1.2 `session.rs` 依 design D3 實作：`Peer.resume_token`、`Connected.signaling`、`Timer::Recovery`（30）與 `Timer::IceRestart`（3／10）、事件 `Resumed`/`ResumeFailed`、effect `Reconnect`/`FlushQueued`/`RestartIce`/`InputSuspend`/`InputResume`，以及 D3 表格中每一條轉換；驗證：`cargo test -p core session::` 為 D3 表格每一列各寫一個測試（含「非 Connected 狀態的 Unreachable 仍結束」「Connected 未中斷時 `PeerLeft{Disconnected}` 不結束」「中斷時 `IceFailed` 不再立即結束」「Recovery 屆滿以 NetworkLost 結束」「只有 Host 會 Arm IceRestart」）
 - [ ] 1.3 `client.rs` 依 design D4：多計時器、已連線期間 20 秒 ping 與 45 秒接收期限、`Reconnect` 的退避重連與 `session.resume`、60 秒上限、離線期間 `Signal` 佇列（上限 256，丟最舊）與 `FlushQueued`；驗證：`cargo test -p core client::` 以本機假伺服器與 `tokio::time::pause` 測試：已連線後每 20 秒收到 `ping`；45 秒沒有回應會重連；伺服器關閉 socket 後用戶端以 1/2/4 秒間隔重連並送出帶正確 `sessionId`/`resumeToken` 的 `session.resume`；重連期間送出的 `signal` 在 `session.resumed` 後依序抵達；收到 `resume_failed` 時狀態變為 `signaling: Unavailable` 且會話未結束；配對階段斷線仍以 `SignalingUnreachable` 結束
 

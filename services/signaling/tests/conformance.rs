@@ -60,15 +60,11 @@ async fn pair_relay_leave_and_disconnect() {
             },
         )
         .await;
-        let M::Started { session_id } = recv(&mut host).await else {
+        let M::Started { session_id, .. } = recv(&mut host).await else {
             panic!()
         };
-        assert_eq!(
-            recv(&mut guest).await,
-            M::Accepted {
-                session_id,
-                host_name: "Host".into()
-            }
+        assert!(
+            matches!(recv(&mut guest).await, M::Accepted { session_id: id, host_name, .. } if id == session_id && host_name == "Host")
         );
         send(
             &mut other,
