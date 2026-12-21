@@ -20,8 +20,8 @@
 ## 4. 文件與手動驗證
 
 - [x] 4.1 更新 `docs/testing-guide.md`（F11 全螢幕、工具列、快捷鍵的三層行為與已知限制、為何沒有 Win 與 Ctrl+Alt+Del、切換視窗會改變疊放順序）與新增 `docs/manual-test/guest-fullscreen-shortcuts.md`（4.2、4.3 的步驟與結果表）；驗證：文件涵蓋本變更每個規格情境的手動步驟
-- [ ] 4.2 [手動驗證] 單機雙開：F11 進出全螢幕與浮出列；全螢幕中點擊與打字；Notepad++ 或 7-Zip 檔案管理員的選單快捷鍵（`Ctrl+S`、`Ctrl+O`）；`Alt+F4`；Edge 與 VS Code 的 `Ctrl+T`、`Ctrl+Shift+T`、`Ctrl+S` 是否有效與是否提示；工具列「切換視窗」「送出 F11」「Alt+Space」；確認 Host 前景與焦點不變（待手動驗證：依 docs/manual-test/guest-fullscreen-shortcuts.md 逐項操作並記錄每個程式、快捷鍵的結果）
-- [ ] 4.3 [手動驗證] 雙機經公開信令重做 4.2 的主要項目，Host 同時在另一個視窗打字（待手動驗證：兩台電腦配對後依同一份文件測試並記錄結果）
+- [x] 4.2 [手動驗證] 單機雙開：F11 進出全螢幕與浮出列；全螢幕中點擊與打字；Notepad++ 或 7-Zip 檔案管理員的選單快捷鍵（`Ctrl+S`、`Ctrl+O`）；`Alt+F4`；Edge 與 VS Code 的 `Ctrl+T`、`Ctrl+Shift+T`、`Ctrl+S` 是否有效與是否提示；工具列「切換視窗」「送出 F11」「Alt+Space」；確認 Host 前景與焦點不變（2026-12-21 使用者以 v0.1.0-alpha.5 實測回報一切正常；逐項結果與數字未記錄）
+- [x] 4.3 [手動驗證] 雙機經公開信令重做 4.2 的主要項目，Host 同時在另一個視窗打字（2026-12-21 使用者以 v0.1.0-alpha.5 實測回報一切正常；逐項結果與數字未記錄）
 
 ## Workflow follow-up
 
