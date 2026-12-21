@@ -6,7 +6,7 @@ use input::{
 use std::{
     cell::RefCell,
     sync::{Arc, atomic::AtomicBool},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{Foundation::*, UI::WindowsAndMessaging::*},
@@ -83,8 +83,39 @@ impl Fixture {
             let _ = ShowWindow(w, SW_SHOWNOACTIVATE);
             w
         };
-        assert_eq!(desktop.window_at((120, 130)), Some(window.0 as usize));
         pump();
+        // A non-activating show can leave the fixture behind another topmost window.
+        // Only adjust the test window during setup, before injecting any input.
+        let expected = Some(window.0 as usize);
+        let probe = (120, 130);
+        if desktop.window_at(probe) != expected {
+            // SAFETY: The fixture owns this live window. Preserve geometry and activation.
+            unsafe {
+                SetWindowPos(
+                    window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+                .unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                pump();
+                let hit = desktop.window_at(probe);
+                if hit == expected {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "fixture {expected:?} obscured at {probe:?} by {hit:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         Self {
             injector: Injector::new(
                 desktop,
