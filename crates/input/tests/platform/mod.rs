@@ -16,6 +16,13 @@ use windows::{
 pub type Message = (u32, usize, i32, i32);
 thread_local! {static SEEN:RefCell<Vec<Message>>=const{RefCell::new(Vec::new())};}
 unsafe extern "system" fn procedure(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_GETMINMAXINFO {
+        // SAFETY: Windows supplies a writable MINMAXINFO for the duration of this message.
+        unsafe {
+            (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 220, y: 150 };
+        }
+        return LRESULT(0);
+    }
     if matches!(
         msg,
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
@@ -31,32 +38,42 @@ unsafe extern "system" fn procedure(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 
 pub struct Fixture {
     pub injector: Injector<WindowsDesktop>,
-    window: HWND,
+    pub window: HWND,
     width: f64,
     height: f64,
 }
 impl Fixture {
+    #[allow(dead_code)] // Each integration test compiles this shared fixture separately.
     pub fn new(block_own_process: bool) -> Self {
+        Self::with_style(block_own_process, WS_POPUP)
+    }
+    pub fn with_style(block_own_process: bool, style: WINDOW_STYLE) -> Self {
         let desktop = WindowsDesktop::on_injection_thread();
         let r = desktop.monitor_rect().unwrap();
         let class = w!("RemoteCollabInputTest");
         // SAFETY: Static class name and callback remain valid throughout the test.
         let window = unsafe {
             let atom = RegisterClassW(&WNDCLASSW {
+                style: CS_DBLCLKS,
                 lpfnWndProc: Some(procedure),
                 lpszClassName: class,
                 ..Default::default()
             });
             assert_ne!(atom, 0);
             let w = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST
+                    | if style == WS_POPUP {
+                        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+                    } else {
+                        WINDOW_EX_STYLE::default()
+                    },
                 class,
                 w!(""),
-                WS_POPUP,
+                style,
                 100,
                 100,
-                240,
-                160,
+                if style == WS_POPUP { 240 } else { 480 },
+                if style == WS_POPUP { 160 } else { 320 },
                 None,
                 None,
                 None,
@@ -120,7 +137,7 @@ pub fn snapshot() -> (Option<(i32, i32)>, HWND) {
             Ok(()) => Some((p.x, p.y)),
             Err(err) if err.code() == E_ACCESSDENIED => {
                 eprintln!(
-                    "GetCursorPos denied on isolated desktop; physical cursor check requires interactive desktop (5.2)"
+                    "GetCursorPos denied on isolated desktop; physical cursor check requires interactive desktop"
                 );
                 None
             }

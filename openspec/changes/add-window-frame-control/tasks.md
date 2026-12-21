@@ -3,7 +3,7 @@
 ## 1. 移動、調整大小與最大化
 
 - [x] 1.1 `crates/input` 依 design D1–D3：`Hit` 改為新列舉、`decode_hit` 對應新代碼；`Desktop` trait 新增 `window_rect`、`set_window_rect`（呼叫端保證不啟用）、`is_zoomed`、`caption_height`；注入器實作標題列/邊框拖曳（16 ms 節流、放開時補最後位置、40 像素可見性修正、最大化時不移動、套用無效回報 `nonclient`）、最大化按鈕與雙擊標題列切換；驗證：`cargo test -p input injector::` 以假 `Desktop` 新增測試：拖曳標題列 200 像素後視窗矩形平移 200、左上角拖曳時右下角不動、拖出螢幕上緣後被移回、最大化視窗拖曳不移動、最大化按鈕依 `is_zoomed` 送 `SC_MAXIMIZE`/`SC_RESTORE`、雙擊標題列切換且不產生拖曳、節流期間只套用最後位置、收回控制時中止拖曳
-- [ ] 1.2 `platform` 實作 D2–D3 的 Win32 部分（`GetWindowRect`、`SetWindowPos` 帶 `SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER`、`IsZoomed`、`SM_CYCAPTION`），每個 `unsafe` 附 `// SAFETY:`；驗證：`cargo test -p input --test win_frame`：以 `SW_SHOWNOACTIVATE` 建立的測試視窗，經注入器拖曳標題列與右下角後 `GetWindowRect` 符合預期、最小尺寸（測試視窗處理 `WM_GETMINMAXINFO`）被遵守、最大化/還原生效，且整個過程 `GetForegroundWindow` 與 `GetCursorPos` 不變；`cargo test -p input forbidden_apis` 仍通過
+- [x] 1.2 `platform` 實作 D2–D3 的 Win32 部分（`GetWindowRect`、`SetWindowPos` 帶 `SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER`、`IsZoomed`、`SM_CYCAPTION`），每個 `unsafe` 附 `// SAFETY:`；驗證：`cargo test -p input --test win_frame`：以 `SW_SHOWNOACTIVATE` 建立的測試視窗，經注入器拖曳標題列與右下角後 `GetWindowRect` 符合預期、最小尺寸（測試視窗處理 `WM_GETMINMAXINFO`）被遵守、最大化/還原生效，且整個過程 `GetForegroundWindow` 與 `GetCursorPos` 不變；`cargo test -p input forbidden_apis` 仍通過
 
 ## 2. 捲軸與選單
 

@@ -4,7 +4,7 @@ use crate::{
 };
 use std::time::Duration;
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, ScreenToClient,
     },
@@ -114,6 +114,43 @@ impl Desktop for WindowsDesktop {
             width: r.right - r.left,
             height: r.bottom - r.top,
         })
+    }
+    fn window_rect(&self, w: Win) -> Option<Rect> {
+        let mut r = RECT::default();
+        // SAFETY: The output rectangle remains writable for this synchronous query.
+        unsafe { GetWindowRect(hwnd(w), &mut r) }.ok()?;
+        Some(Rect {
+            origin: (r.left, r.top),
+            width: r.right - r.left,
+            height: r.bottom - r.top,
+        })
+    }
+    fn set_window_rect(&mut self, w: Win, r: Rect, move_only: bool) -> Posted {
+        let mut flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+        if move_only {
+            flags |= SWP_NOSIZE;
+        }
+        // SAFETY: Only scalar coordinates are passed. NOZORDER ignores the insert-after handle.
+        unsafe {
+            SetWindowPos(
+                hwnd(w),
+                None,
+                r.origin.0,
+                r.origin.1,
+                r.width,
+                r.height,
+                flags,
+            )
+        }
+        .map_err(|_| Reason::Nonclient)
+    }
+    fn is_zoomed(&self, w: Win) -> bool {
+        // SAFETY: This read-only query validates the opaque window handle.
+        unsafe { IsZoomed(hwnd(w)) }.as_bool()
+    }
+    fn caption_height(&self) -> i32 {
+        // SAFETY: This metric is returned by value.
+        unsafe { GetSystemMetrics(SM_CYCAPTION) }
     }
     fn window_at(&self, (x, y): Point) -> Option<Win> {
         // SAFETY: The point is passed by value. A null result is not a valid target.

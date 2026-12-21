@@ -78,19 +78,11 @@ impl Rect {
 
 pub trait Desktop {
     fn monitor_rect(&self) -> Option<Rect>;
-    fn window_rect(&self, _w: Win) -> Option<Rect> {
-        None
-    }
+    fn window_rect(&self, w: Win) -> Option<Rect>;
     /// Apply without activating or changing z-order.
-    fn set_window_rect(&mut self, _w: Win, _rect: Rect, _move_only: bool) -> Posted {
-        Err(Reason::Nonclient)
-    }
-    fn is_zoomed(&self, _w: Win) -> bool {
-        false
-    }
-    fn caption_height(&self) -> i32 {
-        1
-    }
+    fn set_window_rect(&mut self, w: Win, rect: Rect, move_only: bool) -> Posted;
+    fn is_zoomed(&self, w: Win) -> bool;
+    fn caption_height(&self) -> i32;
     fn window_at(&self, p: Point) -> Option<Win>;
     fn root(&self, w: Win) -> Win;
     fn is_window(&self, w: Win) -> bool;
