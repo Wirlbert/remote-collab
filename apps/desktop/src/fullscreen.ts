@@ -1,6 +1,6 @@
 import type { Command } from "./app"
 
-export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown) => void) {
+export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown) => void, layout: () => void) {
   let events: AbortController | undefined
   const exit = bar.querySelector<HTMLButtonElement>("#exit-fullscreen")!
   let on = false
@@ -11,6 +11,7 @@ export function fullscreen(bar: HTMLElement, invoke: Command, error: (e: unknown
     window.clearTimeout(timer)
     document.body.classList.toggle("fullscreen", on)
     exit.hidden = !on
+    layout()
     bar.classList.remove("revealed")
   }
   function set(value: boolean) {

@@ -4,7 +4,7 @@ import { mount } from "./app"
 test("offline settings save an empty STUN list", async () => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
-  const config = { device_name: "Alice", signaling_url: "ws://host/ws", stun_servers: ["stun:example.org"] }
+  const config = { show_peer_cursor: false, device_name: "Alice", signaling_url: "ws://host/ws", stun_servers: ["stun:example.org"] }
   const invoke = vi.fn().mockResolvedValue(config)
   mount(document.body, invoke)
   document.getElementById("settings")!.click()

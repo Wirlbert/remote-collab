@@ -15,7 +15,7 @@
 ## 3. Guest 端與介面
 
 - [x] 3.1 Guest 送出 `presence`（design D2）：input 通道開啟即追蹤、rAF 合併與門檻、黑邊／離開／失焦送 `hidden`、取得控制時以 `move` 代替；`video.style.pointerEvents` 調整；驗證：Vitest 測試未取得控制時移動只送 `presence` 且不 `preventDefault`、點擊不送 `button`、移到黑邊送 `hidden`、取得控制時同一幀不重複送 `presence`、中斷恢復期間不送
-- [ ] 3.2 Guest 畫出 Host 游標（design D6）與 Host 介面「顯示對方游標」開關（design D7）；驗證：Vitest 測試 `cursor` 通知在 16:9 影像、4:3 視窗中的位置、全螢幕後位置隨之更新、`hidden` 與 5 秒逾時隱藏、名稱截斷、圖示 `pointer-events: none`；Host 開關切換時呼叫對應 Tauri 指令並保存
+- [x] 3.2 Guest 畫出 Host 游標（design D6）與 Host 介面「顯示對方游標」開關（design D7）；驗證：Vitest 測試 `cursor` 通知在 16:9 影像、4:3 視窗中的位置、全螢幕後位置隨之更新、`hidden` 與 5 秒逾時隱藏、名稱截斷、圖示 `pointer-events: none`；Host 開關切換時呼叫對應 Tauri 指令並保存
 - [ ] 3.3 更新 `docs/testing-guide.md`（雙方游標的顏色與意義、觀看模式指示筆、如何關閉、雙方都要更新）與新增 `docs/manual-test/cursor-presence.md`（4.1、4.2 的步驟與結果表）；驗證：文件涵蓋本變更每個規格情境的手動步驟
 
 ## 4. 手動驗證

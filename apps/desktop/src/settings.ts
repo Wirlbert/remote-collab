@@ -1,6 +1,6 @@
 import type { Command } from "./app"
 
-type Config = { device_name: string; signaling_url: string; stun_servers: string[] }
+type Config = { device_name: string; signaling_url: string; stun_servers: string[]; show_peer_cursor: boolean }
 
 export function settingsPage(root: HTMLElement, invoke: Command, error: (e: unknown) => void) {
   const button = root.querySelector<HTMLButtonElement>("#settings")!
@@ -20,10 +20,12 @@ export function settingsPage(root: HTMLElement, invoke: Command, error: (e: unkn
   const form = dialog.querySelector("form")!
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement
   const message = form.querySelector("p")!
+  let showPeerCursor = true
   button.onclick = async () => {
     try {
       const config = await invoke("read_config") as Config
       if (button.disabled) return
+      showPeerCursor = config.show_peer_cursor
       field("device").value = config.device_name
       field("url").value = config.signaling_url
       field("stun").value = config.stun_servers.join("\n")
@@ -35,6 +37,7 @@ export function settingsPage(root: HTMLElement, invoke: Command, error: (e: unkn
   form.onsubmit = async event => {
     event.preventDefault()
     const settings: Config = {
+      show_peer_cursor: showPeerCursor,
       device_name: field("device").value.trim(),
       signaling_url: field("url").value.trim(),
       stun_servers: field("stun").value.split("\n").map(s => s.trim()).filter(Boolean),

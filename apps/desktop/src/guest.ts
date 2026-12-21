@@ -1,3 +1,4 @@
+import { HostCursor } from "./hostCursor"
 import { RemoteMenu, validMenu, validWindows } from "./menu"
 import { blockedReporter, captureKeyboard } from "./keyboard"
 import { capturePointer, type SendInput } from "./pointer"
@@ -45,8 +46,10 @@ export class Viewer {
   private menu = new RemoteMenu()
   private resetPointer?: () => void
 
+  readonly cursor: HostCursor
+
   constructor(private video: HTMLVideoElement, private send: Command, private status: (active: boolean) => void,
-    private toolbar: HTMLElement) {}
+    private toolbar: HTMLElement) { this.cursor = new HostCursor(video) }
 
   get controlling() { return !!this.capture }
 
@@ -150,6 +153,7 @@ export class Viewer {
       const state = pc.iceConnectionState
       if (state === "disconnected" || state === "failed") {
         if (!this.iceDown) this.pendingEpoch = undefined
+        this.cursor.hide()
         this.iceDown = this.suspended = true
         this.syncInput()
       } else if (state === "connected" || state === "completed") {
@@ -186,6 +190,8 @@ export class Viewer {
       }, 2000)
       const ended = () => {
         if (pc !== this.pc) return
+        channel.onmessage = null
+        this.cursor.hide()
         this.allowed = false
         this.input = undefined
         this.syncInput()
@@ -195,7 +201,8 @@ export class Viewer {
         if (pc !== this.pc || typeof e.data !== "string") return
         let notice
         try { notice = JSON.parse(e.data) } catch { return }
-        if (notice?.t === "bye") ended()
+        if (notice?.t === "bye") return ended()
+        if (notice?.t === "cursor" && !this.suspended) this.cursor.notice(notice)
         if (notice?.t === "resync" && Number.isInteger(notice.epoch)
           && notice.epoch >= 0 && notice.epoch <= 0xffffffff) {
           this.pendingEpoch = notice.epoch
@@ -230,6 +237,7 @@ export class Viewer {
   }
 
   close() {
+    this.cursor.hide()
     const pc = this.pc
     this.pc = undefined
     this.negotiation = Promise.resolve()

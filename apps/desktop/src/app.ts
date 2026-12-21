@@ -13,6 +13,7 @@ export type Session = {
   stun_servers?: string[]
   encoder?: string
   interrupted?: boolean
+  show_peer_cursor?: boolean
   peer?: { name: string; host: boolean }
 }
 
@@ -66,6 +67,7 @@ export function mount(root: HTMLElement, invoke: Command) {
         <div id="permissions" hidden>
           <label><input type="checkbox" role="switch" id="control" aria-describedby="shortcut">允許對方操作</label>
           <p id="shortcut"></p>
+          <label><input type="checkbox" role="switch" id="peer-cursor" checked>顯示對方游標</label>
         </div>
         <button id="action" class="primary"></button>
       </article>
@@ -116,8 +118,8 @@ export function mount(root: HTMLElement, invoke: Command) {
     if (watching && !video.hidden && !interrupted)
       el("status").textContent = enabled ? "已連線 · 可以操作" : "已連線 · 僅觀看"
   }
-  const screen = fullscreen(el("fullscreen-bar"), invoke, error)
   const viewer = new Viewer(video, send, guestStatus, el("system-keys"))
+  const screen = fullscreen(el("fullscreen-bar"), invoke, error, viewer.cursor.layout)
   const showMode = (guest: boolean) => {
     if (active) return
     watching = guest
@@ -174,6 +176,19 @@ export function mount(root: HTMLElement, invoke: Command) {
   dialog.oncancel = e => { e.preventDefault(); respond(false) }
   el("action").onclick = () => void send(active ? "stop_sharing" : "start_sharing")
   const toggle = el<HTMLInputElement>("control")
+  const cursorToggle = el<HTMLInputElement>("peer-cursor")
+  cursorToggle.onchange = async () => {
+    const enabled = cursorToggle.checked
+    cursorToggle.disabled = true
+    try {
+      await invoke("set_peer_cursor", { enabled })
+    } catch (e) {
+      cursorToggle.checked = !enabled
+      error(e)
+    } finally {
+      cursorToggle.disabled = false
+    }
+  }
   let allowed = false
   function control(enabled: boolean) {
     allowed = enabled && !el("permissions").hidden
@@ -197,6 +212,7 @@ export function mount(root: HTMLElement, invoke: Command) {
     toggle.disabled = interrupted
     el("status").textContent = interrupted ? "連線不穩，正在重新連線…" : labels[state.status]
     el("status").classList.toggle("live", sharing && !interrupted)
+    if (el("permissions").hidden && sharing && state.peer?.host) cursorToggle.checked = state.show_peer_cursor ?? true
     el("permissions").hidden = watching || !sharing || !state.peer?.host
     control(allowed)
     if (!sharing) shortcut(true)
@@ -215,6 +231,7 @@ export function mount(root: HTMLElement, invoke: Command) {
       root.classList.toggle("playing", sharing)
       if (state.status === "Connecting") viewer.start(state.stun_servers ?? [])
       if (!active) viewer.close()
+      else viewer.cursor.session(state.peer?.name ?? "", interrupted)
       return
     }
     el("title").textContent = state.status === "Idle" || interrupted ? "分享您的主螢幕" : labels[state.status]
